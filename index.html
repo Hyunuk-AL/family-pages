@@ -98,6 +98,16 @@ rt{font-size:10px;font-weight:500}
 .person{cursor:grab;touch-action:none}
 .person.moving{z-index:2;cursor:grabbing;box-shadow:0 7px 22px #1288ec42;outline:2px solid #56b5fa}
 #arrange{color:#087fdf;font-size:13px}
+#groupMode{margin-left:auto;padding:0 12px;font-size:13px}
+#groupMode[aria-pressed=true]{color:#087fdf;background:#e4f3ff}
+.relation .hit{pointer-events:stroke;cursor:move;vector-effect:non-scaling-stroke}
+.relation:is(:hover,.adjusting) path:first-child{stroke:#0789ed;stroke-width:3}
+#guides{position:absolute;inset:0;pointer-events:none}
+#guides b,#guides em{position:absolute;display:block}
+#guides b{top:0;bottom:0;border-left:1px dashed #0488ed}
+#guides em{left:0;right:0;border-top:1px dashed #0488ed}
+@media(max-width:570px){#groupMode span{display:none}#groupMode{padding:0 6px}#toolbar{gap:4px}}
+@media print{#groupMode,#guides{display:none}}
 </style></head>
 <body><header><div class="wrap" id="nav"></div></header>
 <main class="wrap"><section id="heading"></section>
@@ -1048,7 +1058,8 @@ function frame(pos){
  return {left,top,width:Math.max(...pts.map(p=>p.x))+81-left,height:Math.max(...pts.map(p=>p.y))+38-top}
 }
 
-function links(people,pos){
+function links(people,pos,bends={},edges=[]){
+ edges.length=0
  const peopleById=new Map(people.map(p=>[p.id,p]))
  const lines=[],hearts=[],paired=new Set(),branches=new Map()
  for(const p of people){
@@ -1059,7 +1070,10 @@ function links(people,pos){
   const id=[...p.parents].sort()[0],key=JSON.stringify([id,Math.sign(dy)])
   branches.set(key,Math.min(branches.get(key)??Infinity,Math.abs(dy)))
  }
- const path=d=>lines.push(`<path d="${d}" fill="none" stroke="#9fc5e5" stroke-width="2" stroke-linejoin="round"/>`)
+ const path=(d,edge)=>{
+  const i=edges.push(edge)-1
+  lines.push(`<g class="relation" data-edge="${i}"><path d="${d}" fill="none" stroke="#9fc5e5" stroke-width="2" stroke-linejoin="round"/><path class="hit" d="${d}" fill="none" stroke="transparent" stroke-width="14"/></g>`)
+ }
  for(const p of people){
   const a=pos.get(p.id)
   if(p.spouse&&!paired.has(p.id)){
@@ -1072,20 +1086,163 @@ function links(people,pos){
    const [u,v]=parents
    parents.splice(0,2,{x:(u.x+v.x)/2,y:(u.y+v.y)/2})
   }
-  for(const u of parents){
+  for(const [index,u] of parents.entries()){
    const dx=a.x-u.x,dy=a.y-u.y
-   if(Math.abs(dy)<85){
-    path(`M${u.x} ${u.y}C${u.x+dx/2} ${u.y} ${u.x+dx/2} ${a.y} ${a.x} ${a.y}`)
-    continue
-   }
+   const key=JSON.stringify([p.id,...(parents.length===1?p.parents:[p.parents[index]])])
+   const bend=bends[key]
    const shared=parents.length===1&&p.parents.length===2
    const branch=shared?branches.get(JSON.stringify([[...p.parents].sort()[0],Math.sign(dy)])):null
-   const mid=shared?u.y+Math.sign(dy)*branch/2:(a.y+u.y)/2
-   const r=Math.min(10,Math.abs(dx)/2),sx=Math.sign(dx)*r,sy=Math.sign(dy)*r
-   path(`M${u.x} ${u.y}V${mid-sy}q0 ${sy} ${sx} ${sy}H${a.x-sx}q${sx} 0 ${sx} ${sy}V${a.y}`)
+   const mid=branch?u.y+Math.sign(dy)*branch/2:(a.y+u.y)/2
+   const edge={key,x:(a.x+u.x)/2,y:mid}
+   if(bend){
+    const x=edge.x+bend.x,y=mid+bend.y
+    edge.control=[{x,y}]
+    const vertical=Math.abs(dy)>=85
+    // Keep the ends attached while the centre of the connector follows the pointer.
+    if(vertical){
+     const entry=u.y+Math.sign(dy)*Math.min(46,Math.abs(dy)/2)
+     const exit=a.y-Math.sign(dy)*Math.min(46,Math.abs(dy)/2)
+     const left=x-dx/2,right=x+dx/2
+     edge.control=[{x:left,y},{x:right,y}]
+     path(`M${u.x} ${u.y}V${entry}H${left}V${y}H${right}V${exit}H${a.x}V${a.y}`,edge)
+    }else{
+     path(`M${u.x} ${u.y}H${x}V${y}H${a.x}V${a.y}`,edge)
+    }
+   }else if(Math.abs(dy)<85){
+    path(`M${u.x} ${u.y}C${u.x+dx/2} ${u.y} ${u.x+dx/2} ${a.y} ${a.x} ${a.y}`,edge)
+   }else{
+    const r=Math.min(10,Math.abs(dx)/2),sx=Math.sign(dx)*r,sy=Math.sign(dy)*r
+    path(`M${u.x} ${u.y}V${mid-sy}q0 ${sy} ${sx} ${sy}H${a.x-sx}q${sx} 0 ${sx} ${sy}V${a.y}`,edge)
+   }
   }
  }
  return lines.join('')+hearts.join('')
+}
+
+const CARD_SPACING = { x: 174, y: 88 };
+const SNAP_DISTANCE = 8;
+
+function collisionRects(moving, stationary) {
+  return moving.flatMap(origin => stationary.map(target => ({
+    x: [target.x - origin.x - CARD_SPACING.x, target.x - origin.x + CARD_SPACING.x],
+    y: [target.y - origin.y - CARD_SPACING.y, target.y - origin.y + CARD_SPACING.y]
+  })));
+}
+
+function inside(value, [lower, upper]) {
+  return value > lower && value < upper;
+}
+
+function isClear(rects, x, y) {
+  return !rects.some(rect => inside(x, rect.x) && inside(y, rect.y));
+}
+
+// On one alignment line, combine overlapping blocked intervals and find
+// the nearest point outside them. Touching endpoints are valid positions.
+function nearestAlong(rects, axis, fixed, desired) {
+  const other = axis === 'x' ? 'y' : 'x';
+  const blocked = rects
+    .filter(rect => inside(fixed, rect[axis]))
+    .map(rect => rect[other])
+    .sort((a, b) => a[0] - b[0]);
+  let low = -Infinity;
+  let high = -Infinity;
+  for (const [a, b] of blocked) {
+    if (desired <= a && desired >= high) return desired;
+    if (a < high) high = Math.max(high, b);
+    else {
+      if (desired > low && desired < high) break;
+      low = a;
+      high = b;
+    }
+  }
+  if (desired <= low || desired >= high) return desired;
+  return desired - low <= high - desired ? low : high;
+}
+
+function nearbyCenters(stationary, axis, origin, delta, tolerance) {
+  return [...new Set(stationary.map(point => point[axis] - origin))]
+    .filter(value => Math.abs(value - delta) <= tolerance)
+    .sort((a, b) => Math.abs(a - delta) - Math.abs(b - delta));
+}
+
+function placeGroup(start, ids, dx, dy, zoom, snap = true) {
+  const active = new Set(ids);
+  const moving = ids.map(id => start.get(id)).filter(Boolean);
+  if (!moving.length) return { dx, dy, gx: null, gy: null };
+  const stationary = [...start].filter(([id]) => !active.has(id)).map(([, point]) => point);
+  const rects = collisionRects(moving, stationary);
+  const distance = (x, y) => Math.hypot(x - dx, y - dy);
+  let best = { dx, dy, gx: null, gy: null };
+  let bestDistance = 0;
+  const axes = ['x', 'y'];
+  if (!isClear(rects, dx, dy)) {
+    bestDistance = Infinity;
+    // The closest legal point to an obstructed target lies on an obstacle edge.
+    // Work outward so edges too far away to improve the result can be skipped.
+    const edges = axes.flatMap(axis => {
+      const desired = axis === 'x' ? dx : dy;
+      return [...new Set(rects.flatMap(rect => rect[axis]))]
+        .map(value => ({ axis, value, limit: Math.abs(value - desired) }));
+    }).sort((a, b) => a.limit - b.limit);
+    for (const { axis, value, limit } of edges) {
+      if (limit > bestDistance) break;
+      const x = axis === 'x' ? value : nearestAlong(rects, axis, value, dx);
+      const y = axis === 'y' ? value : nearestAlong(rects, axis, value, dy);
+      const candidateDistance = distance(x, y);
+      if (candidateDistance < bestDistance) {
+        best = { dx: x, dy: y, gx: null, gy: null };
+        bestDistance = candidateDistance;
+      }
+    }
+  }
+  if (!snap) return best;
+
+  const tolerance = SNAP_DISTANCE / zoom;
+  const anchor = moving[0];
+  const xs = nearbyCenters(stationary, 'x', anchor.x, dx, tolerance);
+  const ys = nearbyCenters(stationary, 'y', anchor.y, dy, tolerance);
+  let aligned = 0;
+  let snappedDistance = Infinity;
+  function consider(x, y) {
+    const gx = xs.includes(x) ? anchor.x + x : null;
+    const gy = ys.includes(y) ? anchor.y + y : null;
+    const guides = Number(gx !== null) + Number(gy !== null);
+    const candidateDistance = distance(x, y);
+    if (!guides || guides < aligned || candidateDistance > bestDistance + tolerance * Math.sqrt(guides)) return;
+    if (guides === aligned && candidateDistance >= snappedDistance) return;
+    if (!isClear(rects, x, y)) return;
+    aligned = guides;
+    snappedDistance = candidateDistance;
+    best = { dx: x, dy: y, gx, gy };
+  }
+  for (const x of xs) {
+    for (const y of ys) consider(x, y);
+    consider(x, nearestAlong(rects, 'x', x, dy));
+  }
+  for (const y of ys) consider(nearestAlong(rects, 'y', y, dx), y);
+  return best;
+}
+
+function familyGroup(people, id) {
+  const peopleById = new Map(people.map(person => [person.id, person]));
+  if (!peopleById.has(id)) return [];
+  const children = new Map();
+  for (const person of people) {
+    for (const parent of person.parents) {
+      if (!children.has(parent)) children.set(parent, []);
+      children.get(parent).push(person.id);
+    }
+  }
+  const group = new Set();
+  const descendants = new Set([id]);
+  for (const relative of descendants) {
+    group.add(relative);
+    const spouse = peopleById.get(relative).spouse;
+    if (spouse && peopleById.has(spouse)) group.add(spouse);
+    for (const child of children.get(relative) ?? []) descendants.add(child);
+  }
+  return [...group];
 }
 
 const readings = {
@@ -1110,9 +1267,11 @@ function annotate(label){
 
 
 
+
 const $=id=>document.getElementById(id)
 const esc=v=>String(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const paths={
+ group:'M12 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M1 21v-2a7 5 0 0 1 14 0v2M16 4a4 4 0 0 1 0 8M18 14q5 1 5 7',
  globe:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M2 12h20M12 2q-9 10 0 20 9-10 0-20',
  down:'m6 9 6 6 6-6',print:'M6 9V3h12v6M6 18H3V9h18v9h-3M6 14h12v7H6zM17 11.5h1',
  file:'M5 2h9l5 5v15H5zM14 2v6h5M9 12h6M9 16h4',
@@ -1149,7 +1308,11 @@ function positions(people,raw){
  }
  return Object.fromEntries(entries)
 }
-const syncData=({title,people,positions:raw})=>({title,positions:positions(people,raw),people:people.map(({id,name,sex,year,parents,spouse})=>({id,name,sex,year,parents,spouse}))})
+function cleanBends(people,raw){
+ const keys=people.flatMap(p=>[p.parents,...p.parents.map(id=>[id])].map(ids=>({id:JSON.stringify([p.id,...ids])})))
+ return positions(keys,raw)
+}
+const syncData=({title,people,positions:raw,bends})=>({title,bends:cleanBends(people,bends),positions:positions(people,raw),people:people.map(({id,name,sex,year,parents,spouse})=>({id,name,sex,year,parents,spouse}))})
 const drive=attachDrive({
  t,local:()=>syncData(state),
  isExample:()=>!state.title&&JSON.stringify(state.people)===JSON.stringify(demo()),
@@ -1160,7 +1323,7 @@ const drive=attachDrive({
  },
  apply(data){
   localStorage.setItem(key+'-before-sync',JSON.stringify(state))
-  state.positions=data.positions;state.title=data.title;save(data.people,state.focus)
+  state.bends=data.bends;state.positions=data.positions;state.title=data.title;save(data.people,state.focus)
  }
 })
 function persist(){
@@ -1184,7 +1347,7 @@ function render(){
  ${btn('print',pr,icon('print')+'<span>'+pr+'</span>')}`
  $('heading').innerHTML=`<h1>${esc(title())}</h1>${btn('rename',t('제목 변경','タイトル変更'),icon('edit',17),'plain')}<span class="count">${people.length}${t('명','人')}</span>${btn('add',add,icon('plus')+add,'primary')}`
  $('toolbar').innerHTML=`<label>${icon('person')}<span>${ref}</span><select id="focus" aria-label="${ref}">${people.map(p=>`<option value="${esc(p.id)}" ${p.id===focus?'selected':''}>${esc(p.name)}${people.filter(q=>q.name===p.name).length>1?' ('+(p.year||'?')+')':''}</option>`).join('')}</select></label><div class="tabs">${btn('treeTab',tree,icon('tree')+'<span>'+tree+'</span>',list?'':'active')}${btn('list',ls,icon('list')+'<span>'+ls+'</span>',list?'active':'')}</div>`
- document.querySelector('footer').innerHTML=icon('info',16)+t('카드를 끌어 이동하고, 클릭해 기준을 바꾸세요. 기준 인물을 다시 누르면 수정할 수 있습니다.','ドラッグで移動、クリックで基準を変更。基準の人物をもう一度押すと編集できます。')+'<div style="flex:1"></div><button class="plain" id="new">'+t('새 족보','新規作成')+'</button><button class="plain" id="demo">'+t('예시 보기','サンプル')+'</button>'
+ document.querySelector('footer').innerHTML=icon('info',16)+t('카드나 부모·자녀 연결선을 끌어 옮기세요. Shift를 누르면 가족이 함께 이동합니다. 기준 인물을 다시 누르면 수정할 수 있습니다.','カードや親子線をドラッグ。Shiftで家族をまとめて移動。基準の人物をもう一度押すと編集できます。')+'<div style="flex:1"></div><button class="plain" id="new">'+t('새 족보','新規作成')+'</button><button class="plain" id="demo">'+t('예시 보기','サンプル')+'</button>'
  for(const id of ['lang','json'])on(id,e=>{const pop=$(id).nextElementSibling;pop.hidden=!pop.hidden})
  for(const lang of ['ko','ja'])on(lang,()=>{state.lang=lang;save()})
  on('drive',drive.open);drive.refresh()
@@ -1211,7 +1374,7 @@ function render(){
  function name(id){return esc(people.find(p=>p.id===id)?.name||'–')}
  document.querySelectorAll('.pick').forEach(el=>el.onclick=()=>{const id=people[el.dataset.i].id;if(id===focus)editor(id,'edit');else save(people,id)})
 }
-let fit=()=>{}
+let fit=()=>{},groupMode=false
 function draw(people,focus,rel){
  const auto=layout(people),pos=new Map(auto)
  state.positions=positions(people,state.positions)
@@ -1219,7 +1382,24 @@ function draw(people,focus,rel){
   const a=auto.get(id)
   pos.set(id,{x:a.x+d.x,y:a.y+d.y})
  }
- const {width,height}=frame(pos),svg=links(people,pos)
+ // Older files and structural changes can place a saved offset over a new card.
+ const settled=new Map()
+ for(const [id,p] of pos){
+  settled.set(id,p)
+  if([...settled].some(([other,q])=>id!==other&&Math.abs(q.x-p.x)<173.999&&Math.abs(q.y-p.y)<87.999)){
+   const delta=placeGroup(settled,[id],0,0,1,false)
+   settled.set(id,{x:p.x+delta.dx,y:p.y+delta.dy})
+   pos.set(id,settled.get(id))
+  }
+ }
+ state.bends=cleanBends(people,state.bends)
+ const edges=[]
+ const {width,height}=frame(pos),svg=links(people,pos,state.bends,edges)
+ const modeTitle=t('배우자와 자손 함께 이동 (Shift)','配偶者と子孫も移動 (Shift)')
+ $('toolbar').querySelector('.tabs').insertAdjacentHTML('beforebegin',btn('groupMode',modeTitle,icon('group')+'<span>'+t('가족 함께 이동','家族ごと移動')+'</span>','plain'))
+ const group=$('groupMode')
+ group.setAttribute('aria-pressed',groupMode)
+ group.onclick=()=>{groupMode=!groupMode;group.setAttribute('aria-pressed',groupMode)}
  $('view').innerHTML=`<div id="canvas"><div id="tree"><svg width="${width}" height="${height}">${svg}</svg>${people.map((p,i)=>{
  const {x,y}=pos.get(p.id),current=p.id===focus,r=rel(p)
  return `<button class="pick person ${current?'current':''}" data-i="${i}" style="left:${x-81}px;top:${y-38}px" title="${esc(p.name)} · ${r}">${face(p)}<span><strong>${esc(p.name)}</strong><small>${annotate(r)}</small></span>${current?'<b class="tick">'+icon('check',16)+'</b>':''}</button>`
@@ -1230,7 +1410,9 @@ function draw(people,focus,rel){
  let z,x,y,drag
  function paint(){tree.style.transform=`translate(${x}px,${y}px) scale(${z})`;$('zoom').textContent=Math.round(z*100)+'%'}
  fit=(printing=false,initial=false)=>{
- const {left,top,width,height}=frame(pos)
+ const bounds=new Map(pos)
+ for(const edge of edges)if(edge.control)for(const point of edge.control)bounds.set(point,point)
+ const {left,top,width,height}=frame(bounds)
  const w=printing?960:c.clientWidth,h=printing?540:c.clientHeight-49
  z=Math.min((w-44)/width,(h-26)/height,printing?1.25:1)
  if(initial&&z<.68)z=.68
@@ -1242,22 +1424,35 @@ function draw(people,focus,rel){
  function zoom(by){const scale=Math.min(2.5,Math.max(.03,z*by))/z;x=c.clientWidth/2+(x-c.clientWidth/2)*scale;y=c.clientHeight/2+(y-c.clientHeight/2)*scale;z*=scale;paint()}
  on('fit',()=>fit());on('plus',()=>zoom(1.15));on('minus',()=>zoom(1/1.15))
  const arrange=$('arrange')
- arrange.hidden=!Object.keys(state.positions).length
+ arrange.hidden=!Object.keys(state.positions).length&&!Object.keys(state.bends).length
  arrange.onclick=()=>{
   if(confirm(t('옮긴 위치를 초기화하고 자동으로 배치할까요?','移動した位置をリセットして自動配置しますか？'))){
-   state.positions={};save()
+   state.positions={};state.bends={};save()
   }
  }
- function moveCard(point){
-  pos.set(drag.id,point)
-  drag.card.style.left=(point.x-81)+'px'
-  drag.card.style.top=(point.y-38)+'px'
-  tree.firstElementChild.innerHTML=links(people,pos)
+ const cards=new Map(people.map((p,i)=>[p.id,tree.querySelector(`[data-i="${i}"]`)]))
+ const guides=document.createElement('div')
+ guides.id='guides';c.append(guides)
+ function redraw(){
+  tree.firstElementChild.innerHTML=links(people,pos,state.bends,edges)
+ }
+ function moveCards(delta){
+  for(const id of drag.ids){
+   const a=drag.start.get(id),card=cards.get(id)
+   const point={x:a.x+delta.dx,y:a.y+delta.dy}
+   pos.set(id,point)
+   card.style.left=(point.x-81)+'px'
+   card.style.top=(point.y-38)+'px'
+  }
+  guides.innerHTML=(delta.gx==null?'':`<b style="left:${x+delta.gx*z}px"></b>`)+(delta.gy==null?'':`<em style="top:${y+delta.gy*z}px"></em>`)
+  redraw()
  }
  c.onpointerdown=e=>{
   if(!e.isPrimary||e.button!==0||drag)return
   const card=e.target.closest('.person'),id=card&&people[card.dataset.i].id
-  drag={pointer:e.pointerId,card,id,start:pos.get(id),a:e.clientX,b:e.clientY,x,y}
+  const line=e.target.closest('[data-edge]'),edge=line&&edges[line.dataset.edge]
+  const ids=card?((groupMode||e.shiftKey)?familyGroup(people,id):[id]):[]
+  drag={pointer:e.pointerId,card,ids,edge,old:edge&&state.bends[edge.key],start:new Map(pos),a:e.clientX,b:e.clientY,x,y}
  }
  c.onpointermove=e=>{
   if(!drag||e.pointerId!==drag.pointer)return
@@ -1266,23 +1461,33 @@ function draw(people,focus,rel){
    if(Math.hypot(dx,dy)<5)return
    drag.moving=true
    c.setPointerCapture(e.pointerId)
-   drag.card?.classList.add('moving')
+   for(const id of drag.ids)cards.get(id).classList.add('moving')
   }
-  if(drag.card)moveCard({x:drag.start.x+dx/z,y:drag.start.y+dy/z})
-  else{x=drag.x+dx;y=drag.y+dy;paint()}
+  if(drag.card)moveCards(placeGroup(drag.start,drag.ids,dx/z,dy/z,z,!e.altKey))
+  else if(drag.edge){
+   const offset={x:(drag.old?.x||0)+dx/z,y:(drag.old?.y||0)+dy/z}
+   if(Math.abs(offset.x)*z<6)offset.x=0
+   if(Math.abs(offset.y)*z<6)offset.y=0
+   state.bends[drag.edge.key]=offset
+   redraw()
+   tree.querySelector(`[data-edge="${edges.findIndex(edge=>edge.key===drag.edge.key)}"]`)?.classList.add('adjusting')
+  }else{x=drag.x+dx;y=drag.y+dy;paint()}
  }
  function finish(e){
   if(!drag||drag.pointer!==e.pointerId)return
-  if(drag.moving&&drag.card){
-   const {card,id,start}=drag
-   card.classList.remove('moving')
-   if(e.type!=='pointerup')moveCard(start)
-   else{
-    const p=pos.get(id),a=auto.get(id)
-    state.positions={...state.positions,[id]:{x:p.x-a.x,y:p.y-a.y}}
+  if(drag.moving&&(drag.card||drag.edge)){
+   guides.replaceChildren()
+   for(const id of drag.ids)cards.get(id).classList.remove('moving')
+   if(e.type!=='pointerup'){
+    if(drag.card)moveCards({dx:0,dy:0})
+    else if(drag.old)state.bends[drag.edge.key]=drag.old
+    else delete state.bends[drag.edge.key]
+   }else{
+    state.positions=Object.fromEntries([...pos].map(([id,p])=>[id,{x:p.x-auto.get(id).x,y:p.y-auto.get(id).y}]).filter(([,p])=>p.x||p.y))
     arrange.hidden=false
     persist()
    }
+   redraw()
   }
   drag=null
  }
@@ -1300,10 +1505,10 @@ function rename(){
  d.returnValue='';d.onclose=()=>{if(d.returnValue==='ok'){state.title=input.value.trim();save()}}
  d.showModal();input.select()
 }
-function replace(people,focus,title='',raw={}){
+function replace(people,focus,title='',raw={},bends={}){
  if(state.people.length&&!confirm(t('현재 족보를 교체합니다. 저장하지 않은 내용은 사라집니다. 계속할까요?','現在の家系図を置き換えます。未保存の内容は失われます。続けますか？')))return
  if(!drive.reset())return alert(t('동기화가 끝난 후 다시 시도하세요.','同期後にもう一度お試しください。'))
- state.positions=positions(people,raw);state.title=title;save(people,focus)
+ state.bends=cleanBends(people,bends);state.positions=positions(people,raw);state.title=title;save(people,focus)
 }
 function download(data,filename=title()){
  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));a.download=filename+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),10000)
@@ -1311,7 +1516,7 @@ function download(data,filename=title()){
 $('file').onchange=async e=>{
  const file=e.target.files[0];if(!file)return
  e.target.value=''
- try{const obj=JSON.parse(await file.text());validate(obj.people,state.lang);replace(obj.people,obj.focus,typeof obj.title==='string'?obj.title.slice(0,50):'',obj.positions)}
+ try{const obj=JSON.parse(await file.text());validate(obj.people,state.lang);replace(obj.people,obj.focus,typeof obj.title==='string'?obj.title.slice(0,50):'',obj.positions,obj.bends)}
  catch(err){alert(t('JSON 불러오기 실패','読み込み失敗')+' — '+err.message)}
 }
 render()
