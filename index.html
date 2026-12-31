@@ -93,6 +93,11 @@ rt{font-size:10px;font-weight:500}
 #drive[data-state=ok]{color:#087957}
 #drive:is([data-state=error],[data-state=conflict],[data-state=expired]){border-color:#f48950;color:#b54416}
 @media(max-width:480px){#nav i{display:none}#nav #json svg:first-child{display:none}#nav .brand{font-size:15px}#nav .brand svg{width:27px}#nav button{padding:0 5px}}
+#tree>svg{overflow:visible;pointer-events:none}
+#canvas{user-select:none;-webkit-user-select:none}
+.person{cursor:grab;touch-action:none}
+.person.moving{z-index:2;cursor:grabbing;box-shadow:0 7px 22px #1288ec42;outline:2px solid #56b5fa}
+#arrange{color:#087fdf;font-size:13px}
 </style></head>
 <body><header><div class="wrap" id="nav"></div></header>
 <main class="wrap"><section id="heading"></section>
@@ -1008,7 +1013,7 @@ function layout(people){
    for(const c of people)if(c.parents.includes(p.id))visit(c.id,1)
   }
  }
- const pos=new Map(),seen=new Set(),lines=[],hearts=[]
+ const pos=new Map(),seen=new Set()
  let width=0
  const min=Math.min(...level.values())
  for(const p of people){
@@ -1019,7 +1024,6 @@ function layout(people){
   row.push({pair,w:pair.length===2?360:162})
   width=Math.max(width,row.reduce((a,g)=>a+g.w+56,-56))
  }
- const path=d=>lines.push(`<path d="${d}" fill="none" stroke="#9fc5e5" stroke-width="2" stroke-linejoin="round"/>`)
  rows.forEach((row,i)=>{
   const y=i*136+38
   for(const g of row){
@@ -1032,24 +1036,56 @@ function layout(people){
   edge=width
   for(const g of [...row].reverse()){g.x=Math.min(g.x,edge-g.w/2);edge=g.x-g.w/2-56}
   for(const {x,pair} of row){
-   if(pair.length===2){
-    hearts.push(`<path d="M${x-19} ${y}h38" stroke="#f1a9b6" stroke-width="2"/><circle cx="${x}" cy="${y}" r="11" fill="#fff1f4"/><path transform="translate(${x-6},${y-5})" fill="#f37992" d="M6 2C1 -4 -5 4 6 10C17 4 11 -4 6 2"/>`)
-   }
    pair.forEach((p,j)=>pos.set(p.id,{x:pair.length===1?x:x+(j?99:-99),y}))
   }
  })
+ return pos
+}
+
+function frame(pos){
+ const pts=[...pos.values()]
+ const left=Math.min(...pts.map(p=>p.x))-81,top=Math.min(...pts.map(p=>p.y))-38
+ return {left,top,width:Math.max(...pts.map(p=>p.x))+81-left,height:Math.max(...pts.map(p=>p.y))+38-top}
+}
+
+function links(people,pos){
+ const peopleById=new Map(people.map(p=>[p.id,p]))
+ const lines=[],hearts=[],paired=new Set(),branches=new Map()
  for(const p of people){
-  const {x,y}=pos.get(p.id)
-  const parents=p.parents.map(id=>pos.get(id))
-  if(parents.length===2&&map.get(p.parents[0]).spouse===p.parents[1]){
-   parents.splice(0,2,{x:(parents[0].x+parents[1].x)/2,y:parents[0].y})
+  if(p.parents.length!==2||peopleById.get(p.parents[0]).spouse!==p.parents[1])continue
+  const [u,v]=p.parents.map(id=>pos.get(id))
+  const dy=pos.get(p.id).y-(u.y+v.y)/2
+  if(Math.abs(dy)<85)continue
+  const id=[...p.parents].sort()[0],key=JSON.stringify([id,Math.sign(dy)])
+  branches.set(key,Math.min(branches.get(key)??Infinity,Math.abs(dy)))
+ }
+ const path=d=>lines.push(`<path d="${d}" fill="none" stroke="#9fc5e5" stroke-width="2" stroke-linejoin="round"/>`)
+ for(const p of people){
+  const a=pos.get(p.id)
+  if(p.spouse&&!paired.has(p.id)){
+   paired.add(p.spouse)
+   const b=pos.get(p.spouse),x=(a.x+b.x)/2,y=(a.y+b.y)/2
+    hearts.push(`<path d="M${a.x} ${a.y}L${b.x} ${b.y}" stroke="#f1a9b6" stroke-width="2"/><circle cx="${x}" cy="${y}" r="11" fill="#fff1f4"/><path transform="translate(${x-6},${y-5})" fill="#f37992" d="M6 2C1 -4 -5 4 6 10C17 4 11 -4 6 2"/>`)
   }
-  for(const a of parents){
-   const d=x-a.x,r=Math.min(10,Math.abs(d)/2),s=Math.sign(d),mid=y-68
-   path(`M${a.x} ${a.y}V${mid-r}q0 ${r} ${r*s} ${r}H${x-r*s}q${r*s} 0 ${r*s} ${r}V${y-38}`)
+  const parents=p.parents.map(id=>pos.get(id))
+  if(parents.length===2&&peopleById.get(p.parents[0]).spouse===p.parents[1]){
+   const [u,v]=parents
+   parents.splice(0,2,{x:(u.x+v.x)/2,y:(u.y+v.y)/2})
+  }
+  for(const u of parents){
+   const dx=a.x-u.x,dy=a.y-u.y
+   if(Math.abs(dy)<85){
+    path(`M${u.x} ${u.y}C${u.x+dx/2} ${u.y} ${u.x+dx/2} ${a.y} ${a.x} ${a.y}`)
+    continue
+   }
+   const shared=parents.length===1&&p.parents.length===2
+   const branch=shared?branches.get(JSON.stringify([[...p.parents].sort()[0],Math.sign(dy)])):null
+   const mid=shared?u.y+Math.sign(dy)*branch/2:(a.y+u.y)/2
+   const r=Math.min(10,Math.abs(dx)/2),sx=Math.sign(dx)*r,sy=Math.sign(dy)*r
+   path(`M${u.x} ${u.y}V${mid-sy}q0 ${sy} ${sx} ${sy}H${a.x-sx}q${sx} 0 ${sx} ${sy}V${a.y}`)
   }
  }
- return {pos,width,height:rows.length*136-60,svg:lines.join('')+hearts.join('')}
+ return lines.join('')+hearts.join('')
 }
 
 const readings = {
@@ -1104,7 +1140,16 @@ const t=(a,b)=>state.lang==='ja'?b:a
 const title=()=>state.title||t('우리 가족 족보','わが家の家系図')
 const btn=(id,txt,html,cls='')=>`<button id="${id}" title="${txt}" aria-label="${txt}" class="${cls}">${html}</button>`
 const on=(id,fn)=>$(id).onclick=fn
-const syncData=({title,people})=>({title,people:people.map(({id,name,sex,year,parents,spouse})=>({id,name,sex,year,parents,spouse}))})
+function positions(people,raw){
+ const entries=[]
+ for(const {id} of people){
+  const point=raw?.[id]
+  if(point&&[point.x,point.y].every(v=>Number.isFinite(v)&&Math.abs(v)<=100000))
+   entries.push([id,{x:point.x,y:point.y}])
+ }
+ return Object.fromEntries(entries)
+}
+const syncData=({title,people,positions:raw})=>({title,positions:positions(people,raw),people:people.map(({id,name,sex,year,parents,spouse})=>({id,name,sex,year,parents,spouse}))})
 const drive=attachDrive({
  t,local:()=>syncData(state),
  isExample:()=>!state.title&&JSON.stringify(state.people)===JSON.stringify(demo()),
@@ -1115,13 +1160,17 @@ const drive=attachDrive({
  },
  apply(data){
   localStorage.setItem(key+'-before-sync',JSON.stringify(state))
-  state.title=data.title;save(data.people,state.focus)
+  state.positions=data.positions;state.title=data.title;save(data.people,state.focus)
  }
 })
+function persist(){
+ try{localStorage.setItem(key,JSON.stringify(state))}catch{alert(t('자동 저장 실패. JSON으로 저장하세요.','自動保存失敗。JSONで保存してください。'))}
+ drive.changed()
+}
 function save(people=state.people,focus=state.focus){
  state.people=people;state.focus=people.some(p=>p.id===focus)?focus:people[0]?.id||''
- try{localStorage.setItem(key,JSON.stringify(state))}catch{alert(t('자동 저장 실패. JSON으로 저장하세요.','自動保存失敗。JSONで保存してください。'))}
- render();drive.changed()
+ state.positions=positions(people,state.positions)
+ persist();render()
 }
 function editor(id,mode){edit(state.people,id,mode,state.lang,save)}
 function render(){
@@ -1135,7 +1184,7 @@ function render(){
  ${btn('print',pr,icon('print')+'<span>'+pr+'</span>')}`
  $('heading').innerHTML=`<h1>${esc(title())}</h1>${btn('rename',t('제목 변경','タイトル変更'),icon('edit',17),'plain')}<span class="count">${people.length}${t('명','人')}</span>${btn('add',add,icon('plus')+add,'primary')}`
  $('toolbar').innerHTML=`<label>${icon('person')}<span>${ref}</span><select id="focus" aria-label="${ref}">${people.map(p=>`<option value="${esc(p.id)}" ${p.id===focus?'selected':''}>${esc(p.name)}${people.filter(q=>q.name===p.name).length>1?' ('+(p.year||'?')+')':''}</option>`).join('')}</select></label><div class="tabs">${btn('treeTab',tree,icon('tree')+'<span>'+tree+'</span>',list?'':'active')}${btn('list',ls,icon('list')+'<span>'+ls+'</span>',list?'active':'')}</div>`
- document.querySelector('footer').innerHTML=icon('info',16)+t('인물을 누르면 기준이 바뀝니다. 기준 인물을 다시 누르면 정보를 수정할 수 있습니다.','人物を選ぶと基準が変わります。もう一度押すと編集できます。')+'<div style="flex:1"></div><button class="plain" id="new">'+t('새 족보','新規作成')+'</button><button class="plain" id="demo">'+t('예시 보기','サンプル')+'</button>'
+ document.querySelector('footer').innerHTML=icon('info',16)+t('카드를 끌어 이동하고, 클릭해 기준을 바꾸세요. 기준 인물을 다시 누르면 수정할 수 있습니다.','ドラッグで移動、クリックで基準を変更。基準の人物をもう一度押すと編集できます。')+'<div style="flex:1"></div><button class="plain" id="new">'+t('새 족보','新規作成')+'</button><button class="plain" id="demo">'+t('예시 보기','サンプル')+'</button>'
  for(const id of ['lang','json'])on(id,e=>{const pop=$(id).nextElementSibling;pop.hidden=!pop.hidden})
  for(const lang of ['ko','ja'])on(lang,()=>{state.lang=lang;save()})
  on('drive',drive.open);drive.refresh()
@@ -1164,29 +1213,80 @@ function render(){
 }
 let fit=()=>{}
 function draw(people,focus,rel){
- const {pos,width,height,svg}=layout(people)
+ const auto=layout(people),pos=new Map(auto)
+ state.positions=positions(people,state.positions)
+ for(const [id,d] of Object.entries(state.positions)){
+  const a=auto.get(id)
+  pos.set(id,{x:a.x+d.x,y:a.y+d.y})
+ }
+ const {width,height}=frame(pos),svg=links(people,pos)
  $('view').innerHTML=`<div id="canvas"><div id="tree"><svg width="${width}" height="${height}">${svg}</svg>${people.map((p,i)=>{
  const {x,y}=pos.get(p.id),current=p.id===focus,r=rel(p)
  return `<button class="pick person ${current?'current':''}" data-i="${i}" style="left:${x-81}px;top:${y-38}px" title="${esc(p.name)} · ${r}">${face(p)}<span><strong>${esc(p.name)}</strong><small>${annotate(r)}</small></span>${current?'<b class="tick">'+icon('check',16)+'</b>':''}</button>`
  }).join('')}</div></div>
  <div class="legend"><svg width="23" height="12"><path d="M0 6h23" stroke="#9fc5e5" stroke-width="2"/></svg>${t('부모·자녀','親子')}<i></i><span style="color:#f37992">♥</span>${t('배우자','配偶者')}</div>
- <div class="tools">${btn('minus',t('축소','縮小'),icon('minus'),'plain')}<span id="zoom"></span>${btn('plus',t('확대','拡大'),icon('plus'),'plain')}<i></i>${btn('fit',t('화면에 맞추기','全体表示'),icon('fit'),'plain')}</div>`
+ <div class="tools"><button id="arrange" class="plain" hidden>${t('자동 배치','自動配置')}</button>${btn('minus',t('축소','縮小'),icon('minus'),'plain')}<span id="zoom"></span>${btn('plus',t('확대','拡大'),icon('plus'),'plain')}<i></i>${btn('fit',t('화면에 맞추기','全体表示'),icon('fit'),'plain')}</div>`
  const c=$('canvas'),tree=$('tree')
  let z,x,y,drag
  function paint(){tree.style.transform=`translate(${x}px,${y}px) scale(${z})`;$('zoom').textContent=Math.round(z*100)+'%'}
  fit=(printing=false,initial=false)=>{
+ const {left,top,width,height}=frame(pos)
  const w=printing?960:c.clientWidth,h=printing?540:c.clientHeight-49
  z=Math.min((w-44)/width,(h-26)/height,printing?1.25:1)
  if(initial&&z<.68)z=.68
- x=(w-width*z)/2;y=(h-height*z)/2
- if(initial&&x<0)x=w/2-pos.get(focus).x*z
+ x=(w-width*z)/2-left*z;y=(h-height*z)/2-top*z
+ if(initial&&width*z>w)x=w/2-pos.get(focus).x*z
+ if(initial&&height*z>h)y=h/2-pos.get(focus).y*z
  paint()
  }
  function zoom(by){const scale=Math.min(2.5,Math.max(.03,z*by))/z;x=c.clientWidth/2+(x-c.clientWidth/2)*scale;y=c.clientHeight/2+(y-c.clientHeight/2)*scale;z*=scale;paint()}
  on('fit',()=>fit());on('plus',()=>zoom(1.15));on('minus',()=>zoom(1/1.15))
- c.onpointerdown=e=>{drag={a:e.clientX,b:e.clientY,x,y};}
- c.onpointermove=e=>{if(!drag||!e.buttons)return;const dx=e.clientX-drag.a,dy=e.clientY-drag.b;if(Math.hypot(dx,dy)>5){c.setPointerCapture(e.pointerId);x=drag.x+dx;y=drag.y+dy;paint()}}
- c.onpointerup=c.onpointercancel=()=>drag=null
+ const arrange=$('arrange')
+ arrange.hidden=!Object.keys(state.positions).length
+ arrange.onclick=()=>{
+  if(confirm(t('옮긴 위치를 초기화하고 자동으로 배치할까요?','移動した位置をリセットして自動配置しますか？'))){
+   state.positions={};save()
+  }
+ }
+ function moveCard(point){
+  pos.set(drag.id,point)
+  drag.card.style.left=(point.x-81)+'px'
+  drag.card.style.top=(point.y-38)+'px'
+  tree.firstElementChild.innerHTML=links(people,pos)
+ }
+ c.onpointerdown=e=>{
+  if(!e.isPrimary||e.button!==0||drag)return
+  const card=e.target.closest('.person'),id=card&&people[card.dataset.i].id
+  drag={pointer:e.pointerId,card,id,start:pos.get(id),a:e.clientX,b:e.clientY,x,y}
+ }
+ c.onpointermove=e=>{
+  if(!drag||e.pointerId!==drag.pointer)return
+  const dx=e.clientX-drag.a,dy=e.clientY-drag.b
+  if(!drag.moving){
+   if(Math.hypot(dx,dy)<5)return
+   drag.moving=true
+   c.setPointerCapture(e.pointerId)
+   drag.card?.classList.add('moving')
+  }
+  if(drag.card)moveCard({x:drag.start.x+dx/z,y:drag.start.y+dy/z})
+  else{x=drag.x+dx;y=drag.y+dy;paint()}
+ }
+ function finish(e){
+  if(!drag||drag.pointer!==e.pointerId)return
+  if(drag.moving&&drag.card){
+   const {card,id,start}=drag
+   card.classList.remove('moving')
+   if(e.type!=='pointerup')moveCard(start)
+   else{
+    const p=pos.get(id),a=auto.get(id)
+    state.positions={...state.positions,[id]:{x:p.x-a.x,y:p.y-a.y}}
+    arrange.hidden=false
+    persist()
+   }
+  }
+  drag=null
+ }
+ c.onpointerup=c.onpointercancel=c.onlostpointercapture=finish
  fit(false,true)
 }
 window.onresize=()=>{if($('canvas'))fit(matchMedia('print').matches,!matchMedia('print').matches)}
@@ -1200,10 +1300,10 @@ function rename(){
  d.returnValue='';d.onclose=()=>{if(d.returnValue==='ok'){state.title=input.value.trim();save()}}
  d.showModal();input.select()
 }
-function replace(people,focus,title=''){
+function replace(people,focus,title='',raw={}){
  if(state.people.length&&!confirm(t('현재 족보를 교체합니다. 저장하지 않은 내용은 사라집니다. 계속할까요?','現在の家系図を置き換えます。未保存の内容は失われます。続けますか？')))return
  if(!drive.reset())return alert(t('동기화가 끝난 후 다시 시도하세요.','同期後にもう一度お試しください。'))
- state.title=title;save(people,focus)
+ state.positions=positions(people,raw);state.title=title;save(people,focus)
 }
 function download(data,filename=title()){
  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));a.download=filename+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),10000)
@@ -1211,7 +1311,7 @@ function download(data,filename=title()){
 $('file').onchange=async e=>{
  const file=e.target.files[0];if(!file)return
  e.target.value=''
- try{const obj=JSON.parse(await file.text());validate(obj.people,state.lang);replace(obj.people,obj.focus,typeof obj.title==='string'?obj.title.slice(0,50):'')}
+ try{const obj=JSON.parse(await file.text());validate(obj.people,state.lang);replace(obj.people,obj.focus,typeof obj.title==='string'?obj.title.slice(0,50):'',obj.positions)}
  catch(err){alert(t('JSON 불러오기 실패','読み込み失敗')+' — '+err.message)}
 }
 render()
