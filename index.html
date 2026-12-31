@@ -1,0 +1,870 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>가족지도</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+<style>*{box-sizing:border-box}
+:root{font:15px "Pretendard Variable",Pretendard,"Yu Gothic UI",sans-serif;color:#192d45;--blue:#118bea;--line:#dfe7ef}
+body{margin:0;background:white}
+.wrap{width:min(92%,1420px);margin:auto}
+header{border-bottom:1px solid var(--line)}
+#nav,#heading,#toolbar,footer,button,.flex,.choice,.legend,.tools,.person,.tabs,label{display:flex;align-items:center}
+#nav{height:74px;gap:10px}
+.brand{font-size:22px;font-weight:800;letter-spacing:-1px;gap:10px;margin-right:auto}
+button,select,input{font:inherit;color:inherit;background:white;border:1px solid var(--line);border-radius:10px;padding:0 15px;height:40px;min-width:0}
+button,select{cursor:pointer;font-weight:600;font-size:14px}
+button{gap:8px;justify-content:center;white-space:nowrap}
+button:hover,select:hover{background:#f1f8ff;border-color:#aed9ff}
+svg{flex:none;vertical-align:middle}
+.plain{border:0;background:transparent;color:#566b80;padding:0 7px}
+.primary{color:white;background:#087feb;border-color:transparent;box-shadow:0 3px 6px #0067c31a}
+.primary:hover{background:#006cd2}
+#heading{margin:32px 0 22px;gap:10px}
+h1{margin:0;font-size:29px;letter-spacing:-1px;overflow-wrap:anywhere}
+.count{background:#eaf6ff;color:#087cda;border-radius:20px;font-size:14px;font-weight:700;padding:6px 11px;white-space:nowrap}
+#add{margin-left:auto;height:44px;padding:0 19px;font-size:15px}
+article{border:1px solid #dae4ee;border-radius:18px;overflow:hidden;box-shadow:0 4px 16px #32597608}
+#toolbar{justify-content:space-between;padding:15px 22px;border-bottom:1px solid var(--line);gap:10px}
+label{gap:9px;font-size:14px;font-weight:600;color:#53677e}
+label svg,.active svg{color:var(--blue)}
+select{max-width:190px;min-width:138px;color:#20364d}
+.tabs{background:#f1f5f9;border-radius:10px;padding:4px}
+.tabs button{height:33px;border:0;background:transparent;color:#6d8097;border-radius:7px}
+.tabs .active{background:white;color:#087fdf;box-shadow:0 1px 5px #2047731c}
+#view{position:relative}
+#canvas{height:clamp(550px,calc(100dvh - 312px),900px);position:relative;overflow:hidden;background:radial-gradient(#dbe6f2 .9px,transparent 1px) center/20px 20px,#f8fbfe;touch-action:none;cursor:grab}
+#canvas:active{cursor:grabbing}
+#tree{position:absolute;transform-origin:0 0}
+.person{position:absolute;width:162px;height:76px;justify-content:flex-start;text-align:left;gap:12px;border:1px solid #d7e3ee;box-shadow:0 3px 7px #324f7210;border-radius:14px;padding:0 14px}
+.person strong,.person small{display:block;overflow:hidden;text-overflow:ellipsis}
+.person span{min-width:0}
+.person strong{font-size:17px;letter-spacing:-.4px}
+.person small{margin-top:5px;color:#52708b;font-size:14px;font-weight:500}
+.person.current{background:#1288ec;color:white;border-color:#0481ed;box-shadow:0 5px 14px #1288ec38}
+.current small{color:white}
+.tick{position:absolute;top:9px;right:9px}
+.tools,.legend{position:absolute;bottom:17px;gap:10px;color:#627790;font-size:13px;background:white;border-radius:11px;border:1px solid var(--line);box-shadow:0 2px 5px #18345609;padding:3px 6px}
+.legend{left:18px;padding:11px 15px;gap:8px}
+.tools{right:18px;gap:2px}
+.tools button{height:33px}
+#zoom{width:48px;text-align:center;font-weight:600}
+i{height:18px;width:1px;background:var(--line);margin:0 6px}
+footer{margin:16px 0 22px!important;gap:6px;font-size:13px;color:#6b7e93;flex-wrap:wrap}
+footer button{font-size:13px;height:30px}
+.menu{position:relative}
+.pop{position:absolute;z-index:4;right:0;top:105%;padding:6px;border:1px solid var(--line);border-radius:12px;background:white;box-shadow:0 6px 24px #122b4820}
+.pop button{width:100%;border:0;justify-content:start}
+[hidden]{display:none!important}
+table{width:100%;border-collapse:collapse;text-align:left;font-size:14px}
+td,th{padding:11px 20px;border-bottom:1px solid var(--line)}
+th{background:#f6faff;color:#526b86}
+tr.selected{background:#edf7ff;color:#007bdc}
+.scroll{overflow:auto}
+#prompt{border:none;border-radius:16px;color:inherit;padding:24px}
+#prompt::backdrop{background:#15284155}
+#prompt div{display:flex;justify-content:end;gap:8px;margin-top:15px}
+#prompt input{width:100%}
+#prompt h2{margin:0 0 15px}
+@media(max-width:720px){
+.wrap{width:95%}#nav{gap:4px;height:62px}.brand{font-size:17px;gap:4px}
+#nav button{padding:0 7px;gap:4px;font-size:12px}
+#nav button span,label>span,.tabs button span,.legend{display:none}
+#heading{margin:20px 0 14px;gap:4px}h1{font-size:21px}#add{padding:0 10px;font-size:13px}
+#toolbar{padding:10px}.tabs button{padding:0 11px}select{min-width:105px;max-width:130px}
+td,th{padding:7px;white-space:nowrap}#canvas{height:65dvh}
+}
+@page{size:landscape;margin:10mm}
+@media print{
+header,footer,.tools,.legend,#heading button,.tabs,label svg,.edit{display:none!important}
+.wrap{width:100%}#heading{margin:0 0 6px}#toolbar{padding:3px}article{border:0;overflow:visible}
+#canvas{height:150mm;background:white}*{print-color-adjust:exact}tr{break-inside:avoid}td,th{padding:4px}.scroll{overflow:visible}
+}
+@media print{#canvas{width:960px;height:540px;margin:auto}.wrap{width:100%}#tree{overflow:visible}.person{box-shadow:none}}
+rt{font-size:10px;font-weight:500}
+:lang(ja) .person small{margin-top:3px;line-height:1.25}
+:lang(ja) .person{gap:8px;padding:0 10px}
+:lang(ja) td ruby{font-size:16px}
+</style></head>
+<body><header><div class="wrap" id="nav"></div></header>
+<main class="wrap"><section id="heading"></section>
+<article><div id="toolbar"></div><div id="view"></div></article>
+<footer></footer></main><input type="file" id="file" accept=".json,application/json" hidden>
+<dialog id="prompt"><form method="dialog"><h2></h2><input maxlength="50" required><div><button value="cancel" formnovalidate></button><button class="primary" value="ok"></button></div></form></dialog>
+<script type="module">
+const core = {
+  u: { M: ['아버지', '父'], F: ['어머니', '母'], other: ['부모', '親'] },
+  d: { M: ['아들', '息子'], F: ['딸', '娘'], other: ['자녀', '子'] },
+  s: { M: ['남편', '夫'], F: ['아내', '妻'], other: ['배우자', '配偶者'] },
+};
+
+function local(lang, ko, ja) {
+  return lang === 'ja' ? ja : ko;
+}
+
+function order(person, reference) {
+  if (!Number.isInteger(person.year) || !Number.isInteger(reference.year)) return 0;
+  return Math.sign(person.year - reference.year);
+}
+
+function sibling(person, reference, lang) {
+  const age = order(person, reference);
+  if (lang === 'ja') {
+    if (person.sex === 'M') return age < 0 ? '兄' : age > 0 ? '弟' : '兄弟';
+    if (person.sex === 'F') return age < 0 ? '姉' : age > 0 ? '妹' : '姉妹';
+    return 'きょうだい';
+  }
+  if (person.sex === 'M') {
+    if (age < 0) return reference.sex === 'F' ? '오빠' : reference.sex === 'M' ? '형' : '형/오빠';
+    return age > 0 ? '남동생' : '형제';
+  }
+  if (person.sex === 'F') {
+    if (age < 0) return reference.sex === 'F' ? '언니' : reference.sex === 'M' ? '누나' : '누나/언니';
+    return age > 0 ? '여동생' : '자매';
+  }
+  return '형제자매';
+}
+
+function parentSibling(relative, parent, lang, spouse) {
+  const age = order(relative, parent);
+  if (lang === 'ja') {
+    const person = spouse ?? relative;
+    if (person.sex === 'M') return age < 0 ? '伯父' : age > 0 ? '叔父' : 'おじ';
+    if (person.sex === 'F') return age < 0 ? '伯母' : age > 0 ? '叔母' : 'おば';
+    return 'おじ・おば';
+  }
+  if (relative.sex === 'F') {
+    if (parent.sex === 'M') return spouse ? '고모부' : '고모';
+    if (parent.sex === 'F') return spouse ? '이모부' : '이모';
+  }
+  if (relative.sex === 'M') {
+    if (parent.sex === 'F') return spouse ? '외숙모' : '외삼촌';
+    if (parent.sex === 'M') {
+      if (age < 0) return spouse ? '큰어머니' : '큰아버지';
+      if (age > 0) return spouse ? '작은어머니' : relative.spouse ? '작은아버지' : '삼촌';
+      return spouse ? '아버지 형제의 배우자' : '삼촌';
+    }
+  }
+  return spouse ? '부모 형제자매의 배우자' : '부모의 형제자매';
+}
+
+function ancestor(person, parent, distance, lang) {
+  const labels = lang === 'ja'
+    ? [['祖父', '祖母', '祖父母'], ['曾祖父', '曾祖母', '曾祖父母'], ['高祖父', '高祖母', '高祖父母']]
+    : [['할아버지', '할머니', '조부모'], ['증조할아버지', '증조할머니', '증조부모'], ['고조할아버지', '고조할머니', '고조부모']];
+  const title = labels[distance - 2];
+  if (!title) return local(lang, `${distance}대 위 직계 조상`, `${distance}代前の直系尊属`);
+  const prefix = lang === 'ko' && parent.sex === 'F' ? '외' : '';
+  return prefix + title[person.sex === 'M' ? 0 : person.sex === 'F' ? 1 : 2];
+}
+
+function descendant(person, child, distance, lang) {
+  if (lang === 'ja') return ({ 2: '孫', 3: 'ひ孫', 4: '玄孫' })[distance] ?? `${distance}代下の直系子孫`;
+  if (distance === 2) {
+    const prefix = child.sex === 'F' ? '외' : '';
+    return prefix + (person.sex === 'M' ? '손자' : person.sex === 'F' ? '손녀' : '손주');
+  }
+  return ({ 3: '증손주', 4: '고손주' })[distance] ?? `${distance}대 아래 직계 자손`;
+}
+
+function standardTitle(reference, path, lang) {
+  if (!path.length) return local(lang, '나', '自分');
+  const route = path.map((edge) => edge.kind).join('');
+  const people = path.map((edge) => edge.person);
+  const person = people.at(-1);
+
+  if (core[route]) return local(lang, ...(core[route][person.sex] ?? core[route].other));
+  if (/^u{2,}$/.test(route)) return ancestor(person, people[0], route.length, lang);
+  if (/^d{2,}$/.test(route)) return descendant(person, people[0], route.length, lang);
+  if (route === 'ud') return sibling(person, reference, lang);
+  if (route === 'uud') return parentSibling(person, people[0], lang);
+  if (route === 'uuds') return parentSibling(people[2], people[0], lang, person);
+  if (route === 'udd') return local(lang, '조카', person.sex === 'M' ? '甥' : person.sex === 'F' ? '姪' : '甥・姪');
+  if (route === 'uudd') {
+    if (lang === 'ja') return 'いとこ';
+    if (people[0].sex === 'F') return people[2].sex === 'F' ? '이종사촌' : '외사촌';
+    if (people[0].sex === 'M' && people[2].sex === 'F') return '고종사촌';
+    return '사촌';
+  }
+  if (route === 'su') {
+    if (lang === 'ja') return person.sex === 'M' ? '義父' : person.sex === 'F' ? '義母' : '義父母';
+    if (people[0].sex === 'F') return person.sex === 'M' ? '장인어른' : person.sex === 'F' ? '장모님' : '처부모';
+    if (people[0].sex === 'M') return person.sex === 'M' ? '시아버지' : person.sex === 'F' ? '시어머니' : '시부모';
+  }
+  if (route === 'ds') {
+    if (person.sex === 'M') return local(lang, '사위', '婿');
+    if (person.sex === 'F') return local(lang, '며느리', '嫁');
+  }
+  if (lang === 'ko') return koreanMarriageTitle(reference, route, people);
+  return '';
+}
+
+function koreanMarriageTitle(reference, route, people) {
+  const person = people.at(-1);
+  if (route === 'udds') {
+    if (person.sex === 'M') return '조카사위';
+    if (person.sex === 'F') return '조카며느리';
+  }
+  if (route === 'sud' || route === 'suds') {
+    const spouse = people[0];
+    const relative = people[2];
+    const age = order(relative, spouse);
+    if (!age) return '';
+    if (spouse.sex === 'F') {
+      if (relative.sex === 'M') return route === 'suds' ? '아주머니' : age < 0 ? '형님' : '처남';
+      if (relative.sex === 'F') return route === 'suds' ? age < 0 ? '형님' : '동서' : age < 0 ? '처형' : '처제';
+    }
+    if (spouse.sex === 'M') {
+      if (relative.sex === 'M') return route === 'suds'
+        ? age < 0 ? '형님' : '동서'
+        : age < 0 ? '아주버님' : relative.spouse ? '서방님' : '도련님';
+      if (relative.sex === 'F') return route === 'suds' ? age < 0 ? '아주버님' : '서방님' : age < 0 ? '형님' : '아가씨';
+    }
+  }
+  if (route === 'uds') {
+    const relative = people[1];
+    const age = order(relative, reference);
+    if (!age || !['M', 'F'].includes(reference.sex)) return '';
+    if (relative.sex === 'M' && person.sex === 'F') {
+      if (age < 0) return reference.sex === 'M' ? '형수님' : '새언니';
+      return reference.sex === 'F' ? '올케' : '제수씨';
+    }
+    if (relative.sex === 'F' && person.sex === 'M') {
+      if (age < 0) return reference.sex === 'F' ? '형부' : '매형';
+      return reference.sex === 'F' ? '제부' : '매제';
+    }
+  }
+  return '';
+}
+
+function findPath(start, target, byId, childrenById) {
+  const queue = [start];
+  const links = new Map([[start.id, null]]);
+  for (let index = 0; index < queue.length; index++) {
+    const current = queue[index];
+    if (current.id === target.id) {
+      const path = [];
+      for (let link = links.get(target.id); link; link = links.get(link.previous)) path.push(link);
+      return path.reverse();
+    }
+
+    // Visit parents and children first when two paths have the same length.
+    const groups = [['u', current.parents ?? []], ['d', childrenById.get(current.id) ?? []], ['s', [current.spouse]]];
+    for (const [kind, ids] of groups) {
+      for (const id of ids) {
+        const person = byId.get(id);
+        if (!person || links.has(id)) continue;
+        links.set(id, { kind, person, previous: current.id });
+        queue.push(person);
+      }
+    }
+  }
+  return null;
+}
+
+function pathTitle(reference, path, lang) {
+  const title = standardTitle(reference, path, lang);
+  if (title) return title;
+  const separator = local(lang, '의 ', 'の');
+  const [first, ...rest] = path;
+  if (first.kind === 's') {
+    return standardTitle(reference, [first], lang) + separator + pathTitle(first.person, rest, lang);
+  }
+
+  // Reuse familiar titles for as much of the path as possible.
+  for (let split = path.length - 1; split > 0; split--) {
+    const left = path.slice(0, split);
+    const prefix = standardTitle(reference, left, lang);
+    if (prefix) return prefix + separator + pathTitle(left.at(-1).person, path.slice(split), lang);
+  }
+  return local(lang, '관계 없음', 'つながりなし');
+}
+
+/** Resolve a relative's title from the selected person's perspective. */
+function kin(people, fromId, toId, lang = 'ko') {
+  const byId = new Map(people.map((person) => [person.id, person]));
+  const start = byId.get(fromId);
+  const target = byId.get(toId);
+  if (!start || !target) return local(lang, '관계 없음', 'つながりなし');
+
+  const childrenById = new Map();
+  for (const person of people) {
+    for (const parentId of person.parents ?? []) {
+      if (!childrenById.has(parentId)) childrenById.set(parentId, []);
+      childrenById.get(parentId).push(person.id);
+    }
+  }
+  const path = findPath(start, target, byId, childrenById);
+  return path ? pathTitle(start, path, lang) : local(lang, '관계 없음', 'つながりなし');
+}
+
+const fields = {
+  ko: {
+    add: '인물 추가', edit: '인물 수정', name: '이름', sex: '성별', year: '출생 연도',
+    female: '여성', male: '남성', optional: '선택 입력', select: '선택 안 함',
+    relation: '어떤 관계인가요?', anchor: '연결할 인물', parent: '부모',
+    child: '자녀', spouse: '배우자', sibling: '형제자매', independent: '별도 인물',
+    parent1: '부모 1', parent2: '부모 2', sharedName: '공통 부모 이름', sharedSex: '공통 부모 성별',
+    sharedHelp: '연결할 인물의 부모가 아직 없습니다. 공통 부모 한 명을 함께 등록해 주세요.',
+    siblingHelp: '연결할 인물과 공통으로 둘 부모를 선택하세요.',
+    both: '두 부모 모두', spouseHint: '배우자 연결은 두 사람에게 함께 적용됩니다.',
+    save: '저장', cancel: '취소', close: '닫기', remove: '인물 삭제', confirmRemove: '삭제하기',
+    removeHelp: '이 인물과 연결된 부모·자녀 및 배우자 관계를 삭제합니다.',
+    invalid: '인물 데이터 형식이 올바르지 않습니다.',
+    duplicate: '같은 인물 ID가 두 번 이상 있습니다.',
+    parentsError: '부모 관계를 확인해 주세요. 부모는 최대 두 명이며 서로 다른 인물이어야 합니다.',
+    spouseError: '두 사람의 배우자 연결이 일치해야 합니다.',
+    cycle: '부모·자녀 관계가 순환합니다.',
+    full: '이 인물의 부모가 이미 두 명 등록되어 있습니다.',
+    married: '이 인물의 배우자가 이미 등록되어 있습니다.'
+  },
+  ja: {
+    add: '人物を追加', edit: '人物を編集', name: '名前', sex: '性別', year: '出生年',
+    female: '女性', male: '男性', optional: '任意', select: '未選択',
+    relation: 'どのような関係ですか？', anchor: 'つながりを登録する相手', parent: '親',
+    child: '子', spouse: '配偶者', sibling: 'きょうだい', independent: '単独で追加',
+    parent1: '親 1', parent2: '親 2', sharedName: '共通の親の名前', sharedSex: '共通の親の性別',
+    sharedHelp: '相手の親が未登録です。共通の親を一人、一緒に登録してください。',
+    siblingHelp: '相手との共通の親を選択してください。',
+    both: '両方の親', spouseHint: '配偶者の設定は双方に反映されます。',
+    save: '保存', cancel: 'キャンセル', close: '閉じる', remove: '人物を削除', confirmRemove: '削除する',
+    removeHelp: 'この人物と、関連する親子・配偶者のつながりを削除します。',
+    invalid: '人物データの形式が正しくありません。',
+    duplicate: '同じ人物 ID が複数あります。',
+    parentsError: '親子関係を確認してください。親は異なる二人まで設定できます。',
+    spouseError: '双方の配偶者の設定を一致させてください。',
+    cycle: '親子関係が循環しています。',
+    full: 'この人物にはすでに二人の親が登録されています。',
+    married: 'この人物にはすでに配偶者が登録されています。'
+  }
+};
+
+/** Checks a complete family graph before it is rendered or stored. */
+function validate(people, lang = 'ko') {
+  const t = fields[lang] ?? fields.ko;
+  if (!Array.isArray(people)) throw new Error(t.invalid);
+  const byId = new Map();
+  const maxYear = new Date().getFullYear();
+
+  for (const person of people) {
+    if (!person || typeof person !== 'object' || Array.isArray(person)
+        || typeof person.id !== 'string' || !person.id.trim()
+        || typeof person.name !== 'string' || !person.name.trim()
+        || !['M', 'F'].includes(person.sex)
+        || (person.year !== null && (!Number.isInteger(person.year) || person.year < 1 || person.year > maxYear))
+        || (person.spouse !== null && typeof person.spouse !== 'string')) {
+      throw new Error(t.invalid);
+    }
+    if (byId.has(person.id)) throw new Error(t.duplicate);
+    byId.set(person.id, person);
+  }
+
+  const children = new Map(people.map(({ id }) => [id, []]));
+  const remainingParents = new Map();
+  for (const person of people) {
+    const { id, parents, spouse } = person;
+    if (!Array.isArray(parents) || parents.length > 2 || new Set(parents).size !== parents.length
+        || parents.some(parent => parent === id || !byId.has(parent))) {
+      throw new Error(t.parentsError);
+    }
+    if (spouse !== null && (spouse === id || byId.get(spouse)?.spouse !== id)) {
+      throw new Error(t.spouseError);
+    }
+    for (const parent of parents) children.get(parent).push(id);
+    remainingParents.set(id, parents.length);
+  }
+
+  const ready = people.filter(person => person.parents.length === 0).map(person => person.id);
+  for (let i = 0; i < ready.length; i++) {
+    for (const child of children.get(ready[i])) {
+      const count = remainingParents.get(child) - 1;
+      remainingParents.set(child, count);
+      if (count === 0) ready.push(child);
+    }
+  }
+  if (ready.length !== people.length) throw new Error(t.cycle);
+  return people;
+}
+
+const style = `
+.family-edit-dialog { box-sizing:border-box; width:min(480px, calc(100% - 28px)); max-height:calc(100dvh - 28px); padding:0; overflow:auto; color:#172b41; background:#fff; border:1px solid #e0eaf2; border-radius:18px; box-shadow:0 24px 100px #20395338; font:inherit; font-family:"Pretendard Variable", Pretendard, "Noto Sans JP", system-ui, sans-serif }
+.family-edit-dialog::backdrop { background:#20395355 }
+.family-edit-dialog *, .family-edit-dialog *::before { box-sizing:border-box }
+.family-edit-dialog [hidden] { display:none !important }
+.family-edit-dialog form { margin:0; padding:25px }
+.family-edit-dialog header, .family-edit-dialog footer { position:static; inset:auto; width:auto; display:flex; align-items:center; justify-content:space-between; gap:10px; margin:0 0 22px; padding:0; box-shadow:none; border:0; background:transparent }
+.family-edit-dialog h2 { margin:0; font-size:1.25rem; line-height:1.25; letter-spacing:-.025em }
+.family-edit-dialog label { display:grid; gap:6px; min-width:0; font-size:.87rem; font-weight:650; margin-bottom:14px }
+.family-edit-dialog .family-edit-row { display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1fr); gap:12px }
+.family-edit-dialog input, .family-edit-dialog select { display:block; width:100%; min-width:0; max-width:none; min-height:42px; background:#f8fbfd; border:1px solid #dce7f0; border-radius:9px; padding:8px 10px; color:inherit; font:inherit; font-weight:500; margin:0 }
+.family-edit-dialog :is(input, select, button):focus-visible { outline:2px solid #1477b3; outline-offset:2px }
+.family-edit-dialog :is(input, select):focus-visible { background:#fff }
+.family-edit-dialog p { margin:0 0 12px; color:#526579; font-size:.86rem; line-height:1.5 }
+.family-edit-dialog .family-edit-error { color:#ad342b }
+.family-edit-dialog footer { justify-content:flex-end; flex-wrap:wrap; margin:20px 0 0; padding-top:15px; border-top:1px solid #e7eef4 }
+.family-edit-dialog button { min-height:38px; padding:7px 12px; border:1px solid #dce7f0; border-radius:9px; background:#fff; color:inherit; font:inherit; font-size:.86rem; font-weight:680; cursor:pointer }
+.family-edit-dialog button:hover { background:#eaf5fc }
+.family-edit-dialog button[type=submit] { background:#0e6ea9; border-color:#0e6ea9; color:#fff }
+.family-edit-dialog button[type=submit]:hover { background:#075a8d }
+.family-edit-dialog button[data-remove] { margin-inline-end:auto; color:#ad342b; border-color:transparent }
+.family-edit-dialog button[data-confirm] { color:#fff; background:#ad342b; border-color:#ad342b }
+.family-edit-dialog .family-edit-close { width:34px; height:34px; min-height:0; padding:0; font-size:1.35rem; color:#526579 }
+.family-edit-dialog .family-edit-confirm { background:#fff6f5; padding:12px; border-radius:9px; margin-top:12px }
+.family-edit-dialog .family-edit-confirm p { color:#8c322d }
+.family-edit-dialog .family-edit-confirm button + button { margin-inline-start:6px }
+@media (max-width:380px) { .family-edit-dialog form { padding:18px } }
+`;
+
+function option(select, value, label) {
+  const item = document.createElement('option');
+  item.value = value;
+  item.textContent = label;
+  select.append(item);
+}
+
+function personLabel(person) {
+  return person.year ? `${person.name} · ${person.year}` : person.name;
+}
+
+function availableId(people) {
+  const used = new Set(people.map(({ id }) => id));
+  const prefix = `person-${Date.now().toString(36)}`;
+  let i = 1;
+  while (used.has(`${prefix}-${i}`)) i++;
+  return `${prefix}-${i}`;
+}
+
+function edit(people, id, mode, lang, save) {
+  const t = fields[lang] ?? fields.ko;
+  const original = people.find(person => person.id === id);
+  const editing = mode === 'edit' && Boolean(original);
+  const dialog = document.createElement('dialog');
+  dialog.className = 'family-edit-dialog';
+  dialog.setAttribute('aria-labelledby', 'family-edit-title');
+  dialog.innerHTML = `
+    <style>${style}</style>
+    <form>
+      <header>
+        <h2 id="family-edit-title">${editing ? t.edit : t.add}</h2>
+        <button type="button" class="family-edit-close" data-close aria-label="${t.close}">×</button>
+      </header>
+      <label>${t.name}<input name="personName" required autofocus autocomplete="off"></label>
+      <div class="family-edit-row">
+        <label>${t.sex}<select name="sex"><option value="M">${t.male}</option><option value="F">${t.female}</option></select></label>
+        <label>${t.year}<input name="year" type="number" min="1" max="${new Date().getFullYear()}" step="1" placeholder="${t.optional}"></label>
+      </div>
+      <div data-add hidden>
+        <label>${t.relation}<select name="relation"></select></label>
+        <label data-anchor>${t.anchor}<select name="anchor"></select></label>
+        <div data-sibling hidden>
+          <p>${t.sharedHelp}</p>
+          <div class="family-edit-row">
+            <label>${t.sharedName}<input name="sharedName" autocomplete="off"></label>
+            <label>${t.sharedSex}<select name="sharedSex"><option value="F">${t.female}</option><option value="M">${t.male}</option></select></label>
+          </div>
+        </div>
+        <label data-shared-parents hidden>${t.siblingHelp}<select name="sharedParents"></select></label>
+      </div>
+      <div data-edit hidden>
+        <div class="family-edit-row">
+          <label>${t.parent1}<select name="parent1"></select></label>
+          <label>${t.parent2}<select name="parent2"></select></label>
+        </div>
+        <label>${t.spouse}<select name="spouse"></select></label>
+        <p>${t.spouseHint}</p>
+      </div>
+      <p class="family-edit-error" role="alert" hidden></p>
+      <div class="family-edit-confirm" data-removal hidden>
+        <p>${t.removeHelp}</p>
+        <button type="button" data-confirm>${t.confirmRemove}</button>
+        <button type="button" data-unconfirm>${t.cancel}</button>
+      </div>
+      <footer>
+        ${editing ? `<button type="button" data-remove>${t.remove}</button>` : ''}
+        <button type="button" data-close>${t.cancel}</button>
+        <button type="submit">${editing ? t.save : t.add}</button>
+      </footer>
+    </form>
+  `;
+
+  const form = dialog.querySelector('form');
+  const input = name => form.elements.namedItem(name);
+  const section = selector => dialog.querySelector(selector);
+  const error = section('.family-edit-error');
+  const byId = new Map(people.map(person => [person.id, person]));
+  const getAnchor = () => byId.get(input('anchor').value);
+
+  const fillPeople = (select, choices, selected, allowEmpty) => {
+    if (allowEmpty) option(select, '', t.select);
+    for (const person of choices) option(select, person.id, personLabel(person));
+    if (selected !== undefined) select.value = selected ?? '';
+  };
+
+  function updateRelationFields() {
+    const relation = input('relation').value;
+    const anchor = getAnchor();
+    const sibling = relation === 'sibling' && Boolean(anchor);
+    const needsParent = sibling && anchor.parents.length === 0;
+    const chooseParents = sibling && anchor.parents.length === 2;
+    section('[data-anchor]').hidden = relation === 'independent';
+    section('[data-sibling]').hidden = !needsParent;
+    section('[data-shared-parents]').hidden = !chooseParents;
+    input('sharedName').required = needsParent;
+    input('sharedParents').replaceChildren();
+    if (chooseParents) {
+      option(input('sharedParents'), 'both', t.both);
+      anchor.parents.forEach((parentId, index) => {
+        option(input('sharedParents'), String(index), personLabel(byId.get(parentId)));
+      });
+    }
+    error.hidden = true;
+  }
+
+  if (editing) {
+    section('[data-edit]').hidden = false;
+    input('personName').value = original.name;
+    input('sex').value = original.sex;
+    input('year').value = original.year ?? '';
+    const available = people.filter(person => person.id !== original.id);
+    const partners = available.filter(person => person.spouse === null || person.spouse === original.id);
+    fillPeople(input('parent1'), available, original.parents[0], true);
+    fillPeople(input('parent2'), available, original.parents[1], true);
+    fillPeople(input('spouse'), partners, original.spouse, true);
+  } else {
+    section('[data-add]').hidden = people.length === 0;
+    if (people.length) {
+      for (const relation of ['parent', 'child', 'spouse', 'sibling']) {
+        option(input('relation'), relation, t[relation]);
+      }
+    }
+    option(input('relation'), 'independent', t.independent);
+    input('relation').value = original ? 'child' : 'independent';
+    fillPeople(input('anchor'), people, original?.id, false);
+    input('relation').addEventListener('change', updateRelationFields);
+    input('anchor').addEventListener('change', updateRelationFields);
+    updateRelationFields();
+  }
+
+  function close() {
+    dialog.close();
+    dialog.remove();
+  }
+
+  for (const button of dialog.querySelectorAll('[data-close]')) {
+    button.addEventListener('click', close);
+  }
+  dialog.addEventListener('cancel', event => {
+    event.preventDefault();
+    close();
+  });
+
+  function finish(next, focus) {
+    validate(next, lang);
+    save(next, focus);
+    close();
+  }
+
+  if (editing) {
+    const removal = section('[data-removal]');
+    const remove = section('[data-remove]');
+    const confirm = section('[data-confirm]');
+    remove.addEventListener('click', () => {
+      removal.hidden = false;
+      confirm.focus();
+    });
+    section('[data-unconfirm]').addEventListener('click', () => {
+      removal.hidden = true;
+      remove.focus();
+    });
+    confirm.addEventListener('click', () => {
+      const next = people.filter(person => person.id !== original.id).map(person => ({
+        ...person,
+        parents: person.parents.filter(parent => parent !== original.id),
+        spouse: person.spouse === original.id ? null : person.spouse
+      }));
+      finish(next, next[0]?.id ?? null);
+    });
+  }
+
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    const name = input('personName').value.trim();
+    const sharedName = input('sharedName').value.trim();
+    if (!name || (input('sharedName').required && !sharedName)) {
+      const missing = name ? input('sharedName') : input('personName');
+      missing.value = '';
+      missing.reportValidity();
+      return;
+    }
+
+    const next = people.map(person => ({ ...person, parents: [...person.parents] }));
+    const cloned = new Map(next.map(person => [person.id, person]));
+    const person = {
+      id: original && editing ? original.id : availableId(next),
+      name,
+      year: input('year').value === '' ? null : input('year').valueAsNumber,
+      sex: input('sex').value,
+      parents: [],
+      spouse: null
+    };
+
+    try {
+      if (editing) {
+        const formerSpouse = cloned.get(original.spouse);
+        if (formerSpouse) formerSpouse.spouse = null;
+        person.parents = [input('parent1').value, input('parent2').value].filter(Boolean);
+        person.spouse = input('spouse').value || null;
+        if (person.spouse) cloned.get(person.spouse).spouse = person.id;
+        const index = next.findIndex(item => item.id === original.id);
+        next[index] = { ...next[index], ...person };
+      } else {
+        next.push(person);
+        const anchor = cloned.get(input('anchor').value);
+        switch (input('relation').value) {
+          case 'parent':
+            if (anchor.parents.length === 2) throw new Error(t.full);
+            anchor.parents.push(person.id);
+            break;
+          case 'child':
+            person.parents = [anchor.id];
+            break;
+          case 'spouse':
+            if (anchor.spouse !== null) throw new Error(t.married);
+            anchor.spouse = person.id;
+            person.spouse = anchor.id;
+            break;
+          case 'sibling': {
+            if (anchor.parents.length === 0) {
+              const parent = {
+                id: availableId(next), name: sharedName, sex: input('sharedSex').value,
+                year: null, parents: [], spouse: null
+              };
+              next.push(parent);
+              anchor.parents.push(parent.id);
+            }
+            const shared = input('sharedParents').value;
+            person.parents = shared === '0' || shared === '1'
+              ? [anchor.parents[Number(shared)]]
+              : [...anchor.parents];
+            break;
+          }
+        }
+      }
+      finish(next, person.id);
+    } catch (reason) {
+      error.textContent = reason.message;
+      error.hidden = false;
+    }
+  });
+
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
+function face(p){
+ const f=p.sex==='F',old=p.year&&p.year<1956,kid=p.year&&p.year>2008
+ const n=[...p.name].reduce((a,c)=>a+c.codePointAt(0),0)%4
+ const hair=old?'#8492a1':['#493830','#323748','#58413a','#35313a'][n]
+ const [bg,shirt]=(f?[['#ffe6ed','#ef829c'],['#f1e6ff','#a58ad9'],['#ffecd9','#f09a68'],['#ffebef','#e98483']]:[['#dff2ff','#58a4e2'],['#dcf6ef','#51afa6'],['#e3eaff','#638dda'],['#e5f3ff','#668aba']])[n]
+ return `<svg width="46" height="46" viewBox="0 0 48 48" style="border-radius:50%;background:${bg}" aria-hidden="true">
+ <g transform="${kid?'translate(3 6) scale(.88)':''}">
+ ${f?`<rect x="9" y="6" width="30" height="${old?26:34}" rx="14" fill="${hair}"/>`:''}
+ <path d="M6 52Q7 35 24 35T42 52" fill="${shirt}"/>
+ <path d="M19 32v6q5 7 10 0v-6" fill="#f7bb93"/>
+ <g fill="#ffcfaa"><circle cx="12" cy="25" r="3"/><circle cx="36" cy="25" r="3"/><rect x="12" y="10" width="24" height="26" rx="12"/></g>
+ <path fill="${hair}" d="M11 24C5 1 40 -2 37 23Q32 20 30 14${f?'Q23 21 14 20':'Q22 18 15 17'}Z"/>
+ <g fill="#42332f"><circle cx="19" cy="24" r="1.3"/><circle cx="29" cy="24" r="1.3"/></g>
+ <path d="M21.5 29q2.5 2.5 5 0" fill="none" stroke="#b96155" stroke-width="1.4" stroke-linecap="round"/>
+ ${old||(!f&&n===0)?'<g fill="none" stroke="#485060"><circle cx="18.5" cy="24" r="4"/><circle cx="29.5" cy="24" r="4"/><path d="M22.5 24h3"/></g>':''}
+ </g></svg>`
+}
+function layout(people){
+ const map=new Map(people.map(p=>[p.id,p])),level=new Map(),rows=[]
+ for(const start of people){
+  if(level.has(start.id))continue
+  const queue=[start];level.set(start.id,0)
+  for(const p of queue){
+   function visit(id,d){if(id&&!level.has(id)){level.set(id,level.get(p.id)+d);queue.push(map.get(id))}}
+   visit(p.spouse,0);p.parents.forEach(id=>visit(id,-1))
+   for(const c of people)if(c.parents.includes(p.id))visit(c.id,1)
+  }
+ }
+ const pos=new Map(),seen=new Set(),lines=[],hearts=[]
+ let width=0
+ const min=Math.min(...level.values())
+ for(const p of people){
+  if(seen.has(p.id))continue
+  const i=level.get(p.id)-min,row=rows[i]??=[]
+  const pair=p.spouse?[p,map.get(p.spouse)]:[p]
+  pair.forEach(m=>seen.add(m.id))
+  row.push({pair,w:pair.length===2?360:162})
+  width=Math.max(width,row.reduce((a,g)=>a+g.w+56,-56))
+ }
+ const path=d=>lines.push(`<path d="${d}" fill="none" stroke="#9fc5e5" stroke-width="2" stroke-linejoin="round"/>`)
+ rows.forEach((row,i)=>{
+  const y=i*136+38
+  for(const g of row){
+   const pars=g.pair.flatMap(p=>p.parents.map(id=>pos.get(id)).filter(Boolean))
+   g.x=pars.length?pars.reduce((a,p)=>a+p.x,0)/pars.length:width/2
+  }
+  row.sort((a,b)=>a.x-b.x)
+  let edge=0
+  for(const g of row){g.x=Math.max(g.x,edge+g.w/2);edge=g.x+g.w/2+56}
+  edge=width
+  for(const g of [...row].reverse()){g.x=Math.min(g.x,edge-g.w/2);edge=g.x-g.w/2-56}
+  for(const {x,pair} of row){
+   if(pair.length===2){
+    hearts.push(`<path d="M${x-19} ${y}h38" stroke="#f1a9b6" stroke-width="2"/><circle cx="${x}" cy="${y}" r="11" fill="#fff1f4"/><path transform="translate(${x-6},${y-5})" fill="#f37992" d="M6 2C1 -4 -5 4 6 10C17 4 11 -4 6 2"/>`)
+   }
+   pair.forEach((p,j)=>pos.set(p.id,{x:pair.length===1?x:x+(j?99:-99),y}))
+  }
+ })
+ for(const p of people){
+  const {x,y}=pos.get(p.id)
+  const parents=p.parents.map(id=>pos.get(id))
+  if(parents.length===2&&map.get(p.parents[0]).spouse===p.parents[1]){
+   parents.splice(0,2,{x:(parents[0].x+parents[1].x)/2,y:parents[0].y})
+  }
+  for(const a of parents){
+   const d=x-a.x,r=Math.min(10,Math.abs(d)/2),s=Math.sign(d),mid=y-68
+   path(`M${a.x} ${a.y}V${mid-r}q0 ${r} ${r*s} ${r}H${x-r*s}q${r*s} 0 ${r*s} ${r}V${y-38}`)
+  }
+ }
+ return {pos,width,height:rows.length*136-60,svg:lines.join('')+hearts.join('')}
+}
+
+const readings = {
+  父:'ちち', 母:'はは', 親:'おや', 息子:'むすこ', 娘:'むすめ', 子:'こ',
+  夫:'おっと', 妻:'つま', 配偶者:'はいぐうしゃ', 自分:'じぶん',
+  兄:'あに', 弟:'おとうと', 姉:'あね', 妹:'いもうと', 兄弟:'きょうだい', 姉妹:'しまい',
+  伯父:'おじ', 叔父:'おじ', 伯母:'おば', 叔母:'おば', 甥:'おい', 姪:'めい',
+  祖父:'そふ', 祖母:'そぼ', 祖父母:'そふぼ',
+  曾祖父:'そうそふ', 曾祖母:'そうそぼ', 曾祖父母:'そうそふぼ',
+  高祖父:'こうそふ', 高祖母:'こうそぼ', 高祖父母:'こうそふぼ',
+  孫:'まご', 玄孫:'やしゃご', 義父:'ぎふ', 義母:'ぎぼ', 義父母:'ぎふぼ',
+  婿:'むこ', 嫁:'よめ', 代前:'だいまえ', 代下:'だいした',
+  直系尊属:'ちょっけいそんぞく', 直系子孫:'ちょっけいしそん'
+}
+function annotate(label){
+ return label.replace(/[一-龥]+/gu,word=>readings[word]?
+  `<ruby>${word}<rt>${readings[word]}</rt></ruby>`:word)
+}
+
+
+
+
+
+const $=id=>document.getElementById(id)
+const esc=v=>String(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+const paths={
+ globe:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M2 12h20M12 2q-9 10 0 20 9-10 0-20',
+ down:'m6 9 6 6 6-6',print:'M6 9V3h12v6M6 18H3V9h18v9h-3M6 14h12v7H6zM17 11.5h1',
+ file:'M5 2h9l5 5v15H5zM14 2v6h5M9 12h6M9 16h4',
+ plus:'M12 5v14M5 12h14',minus:'M5 12h14',check:'m5 12 5 5 9-10',
+ edit:'M4 16 16 4q2-2 4 0t0 4L8 20l-5 1zM14 6l4 4',
+ person:'M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21v-2a8 6 0 0 1 16 0v2',
+ tree:'M9 3h6v5H9zM12 8v4M5 16v-4h14v4M2 16h6v5H2zM16 16h6v5h-6z',
+ list:'M4 6h1m4 0h11M4 12h1m4 0h11M4 18h1m4 0h11',
+ fit:'M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6',
+ info:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 11v5m0-9v.5'
+}
+const icon=(key,size=18)=>`<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[key]}"/></svg>`
+const demo=()=>[
+ ['박영수','M',1935,[],2],['최순자','F',1938,[],1],
+ ['박수진','F',1966,[1,2]],['박미경','F',1962,[1,2],5],['김정호','M',1960,[],4],
+ ['이동현','M',1959,[],7],['윤지영','F',1963,[],6],
+ ['정유진','F',1994,[3]],['김민준','M',1990,[4,5],10],['이서연','F',1991,[6,7],9],
+ ['이준호','M',1987,[6,7],12],['한지수','F',1989,[],11],
+ ['김도윤','M',2018,[9,10]],['김하은','F',2021,[9,10]],['이시우','M',2016,[11,12]]
+].map(([name,sex,year,parents,s],i)=>({id:String(i+1),name,sex,year,parents:parents.map(String),spouse:s?String(s):null}))
+const key='family-map-v1'
+let state={people:demo(),focus:'9',lang:'ko',title:''},list=false
+try{const raw=localStorage.getItem(key);if(raw){const obj=JSON.parse(raw);validate(obj.people);state=obj}}catch{alert('저장 데이터 확인 필요 / 保存データを確認してください')}
+const t=(a,b)=>state.lang==='ja'?b:a
+const title=()=>state.title||t('우리 가족 족보','わが家の家系図')
+const btn=(id,txt,html,cls='')=>`<button id="${id}" title="${txt}" aria-label="${txt}" class="${cls}">${html}</button>`
+const on=(id,fn)=>$(id).onclick=fn
+function save(people=state.people,focus=state.focus){
+ state.people=people;state.focus=people.some(p=>p.id===focus)?focus:people[0]?.id||''
+ try{localStorage.setItem(key,JSON.stringify(state))}catch{alert(t('자동 저장 실패. JSON으로 저장하세요.','自動保存失敗。JSONで保存してください。'))}
+ render()
+}
+function editor(id,mode){edit(state.people,id,mode,state.lang,save)}
+function render(){
+ const {people,focus,lang}=state
+ document.documentElement.lang=lang;document.title=title()
+ const pr=t('인쇄 / PDF','印刷 / PDF'),add=t('가족 추가','家族を追加'),ed=t('정보 수정','情報を編集'),ref=t('기준 인물','基準の人'),tree=t('가계도','家系図'),ls=t('목록','一覧')
+ $('nav').innerHTML=`<div class="brand flex"><svg width="36" height="36" viewBox="0 0 36 36"><rect width="36" height="36" fill="#128aed" rx="11"/><path d="M18 10v9M10 25v-6h16v6" stroke="white" stroke-width="2.4" fill="none"/><g fill="white"><circle cx="18" cy="10" r="4"/><circle cx="10" cy="25" r="4"/><circle cx="26" cy="25" r="4"/></g></svg>${t('가족지도','家族マップ')}</div>
+ <div class="menu"><button id="lang" class="plain">${icon('globe')}${t('한국어','日本語')}${icon('down',15)}</button><div class="pop" hidden><button id="ko">한국어</button><button id="ja">日本語</button></div></div><i></i>
+ <div class="menu"><button id="json">${icon('file')}JSON ${icon('down',15)}</button><div class="pop" hidden><button id="out">${t('JSON 저장','JSONを保存')}</button><button id="import">${t('JSON 불러오기','JSONを読み込む')}</button></div></div>
+ ${btn('print',pr,icon('print')+'<span>'+pr+'</span>')}`
+ $('heading').innerHTML=`<h1>${esc(title())}</h1>${btn('rename',t('제목 변경','タイトル変更'),icon('edit',17),'plain')}<span class="count">${people.length}${t('명','人')}</span>${btn('add',add,icon('plus')+add,'primary')}`
+ $('toolbar').innerHTML=`<label>${icon('person')}<span>${ref}</span><select id="focus" aria-label="${ref}">${people.map(p=>`<option value="${esc(p.id)}" ${p.id===focus?'selected':''}>${esc(p.name)}${people.filter(q=>q.name===p.name).length>1?' ('+(p.year||'?')+')':''}</option>`).join('')}</select></label><div class="tabs">${btn('treeTab',tree,icon('tree')+'<span>'+tree+'</span>',list?'':'active')}${btn('list',ls,icon('list')+'<span>'+ls+'</span>',list?'active':'')}</div>`
+ document.querySelector('footer').innerHTML=icon('info',16)+t('인물을 누르면 기준이 바뀝니다. 기준 인물을 다시 누르면 정보를 수정할 수 있습니다.','人物を選ぶと基準が変わります。もう一度押すと編集できます。')+'<div style="flex:1"></div><button class="plain" id="new">'+t('새 족보','新規作成')+'</button><button class="plain" id="demo">'+t('예시 보기','サンプル')+'</button>'
+ for(const id of ['lang','json'])on(id,e=>{const pop=$(id).nextElementSibling;pop.hidden=!pop.hidden})
+ for(const lang of ['ko','ja'])on(lang,()=>{state.lang=lang;save()})
+ on('print',()=>window.print());on('add',()=>editor(focus,'add'))
+ on('rename',rename);on('out',download);on('import',()=>$('file').click())
+ on('new',()=>replace([],''));on('demo',()=>replace(demo(),'9'))
+ $('focus').onchange=e=>save(people,e.target.value)
+ on('list',()=>{list=true;render()});on('treeTab',()=>{list=false;render()})
+ const rel=p=>esc(kin(people,focus,p.id,lang))
+ if(!people.length){$('view').innerHTML=`<div style="padding:100px 0;text-align:center">${t('가족 추가로 첫 인물을 등록하세요.','「家族を追加」で最初の人物を登録してください。')}</div>`;return}
+ if(list){
+ $('view').innerHTML=`<div class="scroll"><table><thead><tr>${[t('이름','名前'),t('호칭','呼び方'),t('출생년도','生年'),t('부모','親'),t('배우자','配偶者')].map(v=>'<th>'+v+'</th>').join('')}<th class="edit"></th></tr></thead><tbody>${people.map((p,i)=>`<tr class="${p.id===focus?'selected':''}"><td><button class="plain pick" data-i="${i}">${face(p)}${esc(p.name)}</button></td><td>${annotate(rel(p))}</td><td>${p.year||'–'}</td><td>${p.parents.map(name).join(', ')||'–'}</td><td>${name(p.spouse)}</td><td class="edit">${btn('e'+i,ed,icon('edit'),'plain')}</td></tr>`).join('')}</tbody></table></div>`
+ people.forEach((p,i)=>on('e'+i,()=>editor(p.id,'edit')))
+ }else draw(people,focus,rel)
+ function name(id){return esc(people.find(p=>p.id===id)?.name||'–')}
+ document.querySelectorAll('.pick').forEach(el=>el.onclick=()=>{const id=people[el.dataset.i].id;if(id===focus)editor(id,'edit');else save(people,id)})
+}
+let fit=()=>{}
+function draw(people,focus,rel){
+ const {pos,width,height,svg}=layout(people)
+ $('view').innerHTML=`<div id="canvas"><div id="tree"><svg width="${width}" height="${height}">${svg}</svg>${people.map((p,i)=>{
+ const {x,y}=pos.get(p.id),current=p.id===focus,r=rel(p)
+ return `<button class="pick person ${current?'current':''}" data-i="${i}" style="left:${x-81}px;top:${y-38}px" title="${esc(p.name)} · ${r}">${face(p)}<span><strong>${esc(p.name)}</strong><small>${annotate(r)}</small></span>${current?'<b class="tick">'+icon('check',16)+'</b>':''}</button>`
+ }).join('')}</div></div>
+ <div class="legend"><svg width="23" height="12"><path d="M0 6h23" stroke="#9fc5e5" stroke-width="2"/></svg>${t('부모·자녀','親子')}<i></i><span style="color:#f37992">♥</span>${t('배우자','配偶者')}</div>
+ <div class="tools">${btn('minus',t('축소','縮小'),icon('minus'),'plain')}<span id="zoom"></span>${btn('plus',t('확대','拡大'),icon('plus'),'plain')}<i></i>${btn('fit',t('화면에 맞추기','全体表示'),icon('fit'),'plain')}</div>`
+ const c=$('canvas'),tree=$('tree')
+ let z,x,y,drag
+ function paint(){tree.style.transform=`translate(${x}px,${y}px) scale(${z})`;$('zoom').textContent=Math.round(z*100)+'%'}
+ fit=(printing=false,initial=false)=>{
+ const w=printing?960:c.clientWidth,h=printing?540:c.clientHeight-49
+ z=Math.min((w-44)/width,(h-26)/height,printing?1.25:1)
+ if(initial&&z<.68)z=.68
+ x=(w-width*z)/2;y=(h-height*z)/2
+ if(initial&&x<0)x=w/2-pos.get(focus).x*z
+ paint()
+ }
+ function zoom(by){const scale=Math.min(2.5,Math.max(.03,z*by))/z;x=c.clientWidth/2+(x-c.clientWidth/2)*scale;y=c.clientHeight/2+(y-c.clientHeight/2)*scale;z*=scale;paint()}
+ on('fit',()=>fit());on('plus',()=>zoom(1.15));on('minus',()=>zoom(1/1.15))
+ c.onpointerdown=e=>{drag={a:e.clientX,b:e.clientY,x,y};}
+ c.onpointermove=e=>{if(!drag||!e.buttons)return;const dx=e.clientX-drag.a,dy=e.clientY-drag.b;if(Math.hypot(dx,dy)>5){c.setPointerCapture(e.pointerId);x=drag.x+dx;y=drag.y+dy;paint()}}
+ c.onpointerup=c.onpointercancel=()=>drag=null
+ fit(false,true)
+}
+window.onresize=()=>{if($('canvas'))fit(matchMedia('print').matches,!matchMedia('print').matches)}
+window.onbeforeprint=()=>{if($('canvas'))fit(true)}
+window.onafterprint=()=>{if($('canvas'))fit(false,true)}
+document.addEventListener('click',e=>document.querySelectorAll('.pop').forEach(pop=>{if(!pop.previousElementSibling.contains(e.target))pop.hidden=true}))
+function rename(){
+ const d=$('prompt'),input=d.querySelector('input'),[cancel,ok]=d.querySelectorAll('button')
+ d.querySelector('h2').textContent=t('족보 제목','家系図のタイトル');input.value=title()
+ cancel.textContent=t('취소','キャンセル');ok.textContent=t('저장','保存')
+ d.returnValue='';d.onclose=()=>{if(d.returnValue==='ok'){state.title=input.value.trim();save()}}
+ d.showModal();input.select()
+}
+function replace(people,focus,title=''){
+ if(state.people.length&&!confirm(t('현재 족보를 교체합니다. 저장하지 않은 내용은 사라집니다. 계속할까요?','現在の家系図を置き換えます。未保存の内容は失われます。続けますか？')))return
+ state.title=title;save(people,focus)
+}
+function download(){
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(state,null,2)],{type:'application/json'}));a.download=title()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),10000)
+}
+$('file').onchange=async e=>{
+ const file=e.target.files[0];if(!file)return
+ e.target.value=''
+ try{const obj=JSON.parse(await file.text());validate(obj.people,state.lang);replace(obj.people,obj.focus,typeof obj.title==='string'?obj.title.slice(0,50):'')}
+ catch(err){alert(t('JSON 불러오기 실패','読み込み失敗')+' — '+err.message)}
+}
+render()
+</script></body></html>
