@@ -83,6 +83,16 @@ rt{font-size:10px;font-weight:500}
 :lang(ja) .person small{margin-top:3px;line-height:1.25}
 :lang(ja) .person{gap:8px;padding:0 10px}
 :lang(ja) td ruby{font-size:16px}
+#driveDialog{width:min(385px,92vw);border:0;border-radius:18px;color:inherit;padding:23px}
+#driveDialog::backdrop{background:#172e4855}
+#driveDialog h2{font-size:20px;margin:0}
+#driveDialog p{white-space:pre-line;color:#465f79;line-height:1.6}
+#driveDialog button{width:100%;margin-top:8px}
+#driveDialog button:first-of-type{background:#087feb;color:white}
+#driveDialog button:disabled{opacity:.55}
+#drive[data-state=ok]{color:#087957}
+#drive:is([data-state=error],[data-state=conflict],[data-state=expired]){border-color:#f48950;color:#b54416}
+@media(max-width:480px){#nav i{display:none}#nav #json svg:first-child{display:none}#nav .brand{font-size:15px}#nav .brand svg{width:27px}#nav button{padding:0 5px}}
 </style></head>
 <body><header><div class="wrap" id="nav"></div></header>
 <main class="wrap"><section id="heading"></section>
@@ -296,6 +306,111 @@ function kin(people, fromId, toId, lang = 'ko') {
   return path ? pathTitle(start, path, lang) : local(lang, '관계 없음', 'つながりなし');
 }
 
+const keyJamo = {
+  q:'ㅂ', w:'ㅈ', e:'ㄷ', r:'ㄱ', t:'ㅅ', y:'ㅛ', u:'ㅕ', i:'ㅑ', o:'ㅐ', p:'ㅔ',
+  a:'ㅁ', s:'ㄴ', d:'ㅇ', f:'ㄹ', g:'ㅎ', h:'ㅗ', j:'ㅓ', k:'ㅏ', l:'ㅣ',
+  z:'ㅋ', x:'ㅌ', c:'ㅊ', v:'ㅍ', b:'ㅠ', n:'ㅜ', m:'ㅡ',
+  Q:'ㅃ', W:'ㅉ', E:'ㄸ', R:'ㄲ', T:'ㅆ', O:'ㅒ', P:'ㅖ'
+};
+const initialJamo = 'ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ';
+const vowelJamo = 'ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣ';
+const finalJamo = ' ㄱㄲㄳㄴㄵㄶㄷㄹㄺㄻㄼㄽㄾㄿㅀㅁㅂㅄㅅㅆㅇㅈㅊㅋㅌㅍㅎ';
+const joinedVowels = { 'ㅗㅏ':'ㅘ', 'ㅗㅐ':'ㅙ', 'ㅗㅣ':'ㅚ', 'ㅜㅓ':'ㅝ', 'ㅜㅔ':'ㅞ', 'ㅜㅣ':'ㅟ', 'ㅡㅣ':'ㅢ' };
+const joinedFinals = {
+  'ㄱㅅ':'ㄳ', 'ㄴㅈ':'ㄵ', 'ㄴㅎ':'ㄶ', 'ㄹㄱ':'ㄺ', 'ㄹㅁ':'ㄻ', 'ㄹㅂ':'ㄼ',
+  'ㄹㅅ':'ㄽ', 'ㄹㅌ':'ㄾ', 'ㄹㅍ':'ㄿ', 'ㄹㅎ':'ㅀ', 'ㅂㅅ':'ㅄ'
+};
+const splitFinals = Object.fromEntries(Object.entries(joinedFinals).map(([pair, joined]) => [joined, [...pair]]));
+
+function composeHangul(keys) {
+  let result = '';
+  let initial = '', vowel = '', final = '';
+
+  function flush() {
+    if (initial && vowel) {
+      const code = 0xac00 + (initialJamo.indexOf(initial) * 21 + vowelJamo.indexOf(vowel)) * 28
+        + (final ? finalJamo.indexOf(final) : 0);
+      result += String.fromCharCode(code);
+    } else {
+      result += initial || vowel;
+    }
+    initial = vowel = final = '';
+  }
+
+  for (const key of keys) {
+    const jamo = keyJamo[key] ?? keyJamo[key.toLowerCase()];
+    if (!jamo) {
+      flush();
+      result += key;
+    } else if (vowelJamo.includes(jamo)) {
+      if (final) {
+        const [previous, next] = splitFinals[final] ?? ['', final];
+        final = previous;
+        flush();
+        initial = next;
+      } else if (vowel) {
+        const compound = joinedVowels[vowel + jamo];
+        if (compound) {
+          vowel = compound;
+          continue;
+        }
+        flush();
+      }
+      vowel = jamo;
+    } else if (initial && vowel && !final && finalJamo.includes(jamo)) {
+      final = jamo;
+    } else if (final && joinedFinals[final + jamo]) {
+      final = joinedFinals[final + jamo];
+    } else {
+      flush();
+      initial = jamo;
+    }
+  }
+  flush();
+  return result;
+}
+
+function bindHangul(input, isEnabled) {
+  let buffer = null;
+  let composing = false;
+  const reset = () => { buffer = null; };
+  input.addEventListener('blur', reset);
+  input.addEventListener('pointerdown', reset);
+  input.addEventListener('input', reset);
+  input.addEventListener('compositionstart', () => { reset(); composing = true; });
+  input.addEventListener('compositionend', () => { composing = false; });
+  input.addEventListener('keydown', event => {
+    if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) reset();
+  });
+
+  input.addEventListener('beforeinput', event => {
+    if (!isEnabled() || composing || event.isComposing || !event.cancelable) return reset();
+
+    const start = input.selectionStart;
+    const end = input.selectionEnd;
+    const active = start === end && buffer?.end === start
+      && buffer.text === input.value.slice(buffer.start, start);
+    let keys;
+    if (event.inputType === 'insertText' && /^[a-z]$/i.test(event.data ?? '')) {
+      keys = (active ? buffer.keys : '') + event.data;
+    } else if (event.inputType === 'deleteContentBackward' && active) {
+      keys = buffer.keys.slice(0, -1);
+    } else {
+      return reset();
+    }
+
+    event.preventDefault();
+    const offset = active ? buffer.start : start;
+    const text = composeHangul(keys);
+    input.setRangeText(text, offset, end, 'end');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    buffer = keys ? { start: offset, end: offset + text.length, text, keys } : null;
+  });
+}
+
+
+
+
 const fields = {
   ko: {
     add: '인물 추가', edit: '인물 수정', name: '이름', sex: '성별', year: '출생 연도',
@@ -393,6 +508,11 @@ const style = `
 .family-edit-dialog header, .family-edit-dialog footer { position:static; inset:auto; width:auto; display:flex; align-items:center; justify-content:space-between; gap:10px; margin:0 0 22px; padding:0; box-shadow:none; border:0; background:transparent }
 .family-edit-dialog h2 { margin:0; font-size:1.25rem; line-height:1.25; letter-spacing:-.025em }
 .family-edit-dialog label { display:grid; gap:6px; min-width:0; font-size:.87rem; font-weight:650; margin-bottom:14px }
+.family-edit-dialog .family-edit-name-heading { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:6px; font-size:.87rem; font-weight:650 }
+.family-edit-dialog .family-edit-name-heading label { margin:0 }
+.family-edit-dialog .family-edit-name-heading button { height:30px; min-height:30px; padding:3px 9px }
+.family-edit-dialog .family-edit-name-heading button[aria-pressed=true] { background:#eaf5fc; color:#075a8d }
+.family-edit-dialog .family-edit-name { margin-bottom:14px }
 .family-edit-dialog .family-edit-row { display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1fr); gap:12px }
 .family-edit-dialog input, .family-edit-dialog select { display:block; width:100%; min-width:0; max-width:none; min-height:42px; background:#f8fbfd; border:1px solid #dce7f0; border-radius:9px; padding:8px 10px; color:inherit; font:inherit; font-weight:500; margin:0 }
 .family-edit-dialog :is(input, select, button):focus-visible { outline:2px solid #1477b3; outline-offset:2px }
@@ -434,6 +554,17 @@ function availableId(people) {
 
 function edit(people, id, mode, lang, save) {
   const t = fields[lang] ?? fields.ko;
+  const directInput = lang === 'ja' ? '直接入力' : '직접 입력';
+  const koreanInput = lang === 'ja' ? 'ハングル入力' : '한글 입력';
+  const nameField = (name, label, required = '') => `
+    <div class="family-edit-name">
+      <div class="family-edit-name-heading">
+        <label for="family-edit-${name}">${label}</label>
+        <button type="button" data-hangul="${name}" aria-label="${koreanInput}" aria-pressed="true">${koreanInput}</button>
+      </div>
+      <input id="family-edit-${name}" name="${name}" ${required} lang="ko" inputmode="text"
+        autocapitalize="off" autocomplete="off" spellcheck="false">
+    </div>`;
   const original = people.find(person => person.id === id);
   const editing = mode === 'edit' && Boolean(original);
   const dialog = document.createElement('dialog');
@@ -446,7 +577,7 @@ function edit(people, id, mode, lang, save) {
         <h2 id="family-edit-title">${editing ? t.edit : t.add}</h2>
         <button type="button" class="family-edit-close" data-close aria-label="${t.close}">×</button>
       </header>
-      <label>${t.name}<input name="personName" required autofocus autocomplete="off"></label>
+      ${nameField('personName', t.name, 'required autofocus')}
       <div class="family-edit-row">
         <label>${t.sex}<select name="sex"><option value="M">${t.male}</option><option value="F">${t.female}</option></select></label>
         <label>${t.year}<input name="year" type="number" min="1" max="${new Date().getFullYear()}" step="1" placeholder="${t.optional}"></label>
@@ -457,7 +588,7 @@ function edit(people, id, mode, lang, save) {
         <div data-sibling hidden>
           <p>${t.sharedHelp}</p>
           <div class="family-edit-row">
-            <label>${t.sharedName}<input name="sharedName" autocomplete="off"></label>
+            ${nameField('sharedName', t.sharedName)}
             <label>${t.sharedSex}<select name="sharedSex"><option value="F">${t.female}</option><option value="M">${t.male}</option></select></label>
           </div>
         </div>
@@ -488,6 +619,18 @@ function edit(people, id, mode, lang, save) {
   const form = dialog.querySelector('form');
   const input = name => form.elements.namedItem(name);
   const section = selector => dialog.querySelector(selector);
+  for (const button of dialog.querySelectorAll('[data-hangul]')) {
+    const name = input(button.dataset.hangul);
+    let korean = true;
+    bindHangul(name, () => korean);
+    button.onclick = () => {
+      korean = !korean;
+      button.setAttribute('aria-pressed', String(korean));
+      button.textContent = korean ? koreanInput : directInput;
+      name.lang = korean ? 'ko' : lang;
+      name.focus();
+    };
+  }
   const error = section('.family-edit-error');
   const byId = new Map(people.map(person => [person.id, person]));
   const getAnchor = () => byId.get(input('anchor').value);
@@ -659,6 +802,184 @@ function edit(people, id, mode, lang, save) {
   dialog.showModal();
 }
 
+const clientId = ''
+const scope = 'https://www.googleapis.com/auth/drive.file'
+const api = 'https://www.googleapis.com/drive/v3/files'
+const marker = "trashed = false and appProperties has { key='familyMap' and value='v1' }"
+
+function heads(files){
+ const refs = new Set(files.flatMap(f=>[f.appProperties.parent,f.appProperties.other]))
+ return files.filter(f=>!refs.has(f.id))
+}
+
+function driveStore(token){
+ async function request(url, options={}){
+  const res=await fetch(url,{...options,headers:{...options.headers,Authorization:'Bearer '+token}})
+  if(!res.ok)throw Object.assign(new Error('Google Drive HTTP '+res.status),{status:res.status})
+  return res.json()
+ }
+ async function list(){
+  const files=[]
+  const params=new URLSearchParams({q:marker,pageSize:'1000',fields:'nextPageToken,incompleteSearch,files(id,appProperties,createdTime,mimeType)'})
+  do{
+   const result=await request(api+'?'+params)
+   if(result.incompleteSearch)throw new Error('Incomplete Drive search')
+   files.push(...result.files)
+   if(!result.nextPageToken)break
+   params.set('pageToken',result.nextPageToken)
+  }while(true)
+  return files
+ }
+ const folder='application/vnd.google-apps.folder'
+ let folderId
+ return {
+  async latest(){
+   const files=await list()
+   folderId=files.find(f=>f.mimeType===folder)?.id
+   return heads(files.filter(f=>f.mimeType==='application/json')).sort((a,b)=>b.createdTime.localeCompare(a.createdTime))
+  },
+  read:id=>request(api+'/'+encodeURIComponent(id)+'?alt=media'),
+  async write(data,parent,other){
+   if(!folderId){
+    const meta={name:'Family Map',mimeType:folder,appProperties:{familyMap:'v1'}}
+    folderId=(await request(api,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(meta)})).id
+   }
+   const boundary='family_'+crypto.randomUUID()
+   const meta={name:'family-'+new Date().toISOString().replaceAll(':','-')+'.json',parents:[folderId],
+    mimeType:'application/json',appProperties:{familyMap:'v1',parent,other}}
+   const body=[meta,data].map(obj=>'--'+boundary+'\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n'+JSON.stringify(obj)+'\r\n').join('')+'--'+boundary+'--\r\n'
+   return (await request('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart',{
+    method:'POST',headers:{'Content-Type':'multipart/related; boundary='+boundary},body})).id
+  }
+ }
+}
+
+function attachDrive({t,local,apply,check,isExample}){
+ const dialog=document.createElement('dialog')
+ dialog.id='driveDialog'
+ document.body.append(dialog)
+ let store=null,base=null,busy=false,mode='off',timer,ready=false,loading=false
+ const status=()=>({
+  off:t('Drive 연결','Drive 接続'), busy:t('동기화 중…','同期中…'),ok:t('동기화됨','同期済み'),
+  edit:t('저장 대기','保存待ち'),error:t('다시 시도','再試行'),expired:t('재연결 필요','再接続'),
+  conflict:t('버전 선택','版を選択')
+ })[mode]
+ function set(value){
+  mode=value
+  const label=document.querySelector('#driveLabel')
+  if(label)label.textContent=status()
+  const btn=document.querySelector('#drive')
+  if(btn){btn.hidden=!clientId;btn.title='Google Drive · '+status();btn.dataset.state=mode}
+ }
+ function disconnect(value='off'){
+  clearTimeout(timer);store=null;base=null;set(value)
+ }
+ function panel(message,actions){
+  dialog.replaceChildren()
+  const h=document.createElement('h2'),p=document.createElement('p')
+  h.textContent='Google Drive';p.textContent=message;dialog.append(h,p)
+  for(const [label,action] of actions){
+   const b=document.createElement('button')
+   b.textContent=label;b.onclick=()=>{dialog.close();action()};dialog.append(b)
+  }
+  const close=document.createElement('button')
+  close.textContent=t('닫기','閉じる');close.className='plain';close.onclick=()=>dialog.close()
+  dialog.append(close)
+  if(!dialog.open)dialog.showModal()
+ }
+ function open(){
+  if(busy)return
+  if(store){
+   panel(status()+' · Family Map\n'+t('변경 시 새 버전을 저장하고 30초마다 확인합니다. 연결을 끊어도 저장된 파일은 유지됩니다.','変更ごとに新しい版を保存し、30秒ごとに確認します。接続解除後もファイルは残ります。'),[
+    [t('지금 동기화','今すぐ同期'),()=>sync(true)],[t('연결 끊기','接続解除'),()=>disconnect()]])
+   return
+  }
+  if(!clientId)return panel(t('Google 로그인 설정이 필요합니다.','Google ログインの設定が必要です。'),[])
+  const intro=t('같은 Google 계정으로 연결하세요. 이름·출생연도·성별·가족 관계와 제목을 내 Drive의 Family Map 폴더에 버전별로 저장합니다. 연결 중에는 변경 사항이 자동으로 동기화됩니다.','同じ Google アカウントで接続してください。氏名・生年・性別・家族関係・タイトルをマイドライブの Family Map に版ごとに保存します。接続中は自動同期します。')
+  panel(intro,[[t('Google 계정으로 연결','Google アカウントで接続'),login]])
+  if(!ready){
+   dialog.querySelector('button').disabled=true
+   if(loading)return
+   loading=true
+   const script=document.createElement('script')
+   script.src='https://accounts.google.com/gsi/client'
+   script.onload=()=>{ready=true;loading=false;if(dialog.open)open()}
+   script.onerror=()=>{loading=false;if(dialog.open)panel(t('Google 로그인 로드 실패','Google ログインの読み込みに失敗しました'),[])}
+   document.head.append(script)
+  }
+ }
+ function login(){
+  const fail=()=>{disconnect('error');alert(t('Google 연결이 취소되었거나 권한이 없습니다.','Google 接続がキャンセルされたか権限がありません。'))}
+  try{
+   google.accounts.oauth2.initTokenClient({client_id:clientId,scope,include_granted_scopes:false,
+    callback:r=>{
+     if(!r.access_token||!google.accounts.oauth2.hasGrantedAllScopes(r,scope))return fail()
+     store=driveStore(r.access_token);base=null;sync(true)
+    },error_callback:fail}).requestAccessToken({prompt:'select_account'})
+  }catch{fail()}
+ }
+ const encode=JSON.stringify
+ function changed(){
+  if(!store||busy||mode==='conflict'||encode(local())===base?.text)return
+  set('edit');clearTimeout(timer);timer=setTimeout(()=>sync(false),1500)
+ }
+ async function sync(manual){
+  if(!store||busy||document.querySelector('dialog[open]')||(!manual&&mode==='conflict'))return
+  busy=true;set('busy')
+  try{
+   const versions=await store.latest()
+   if(document.querySelector('dialog[open]'))return set('edit')
+   const head=versions[0]
+   if(!head&&base)throw new Error(t('Drive 파일을 찾지 못했습니다. 다시 연결하세요.','ファイルがありません。再接続してください。'))
+   if(!head&&!manual)return set('conflict')
+   let remote=head&&(head.id===base?.id?JSON.parse(base.text):check(await store.read(head.id)))
+   if(document.querySelector('dialog[open]'))return set('edit')
+   let data=local()
+   const text=encode(data)
+   const diff=head&&head.id!==base?.id&&encode(remote)!==text
+   if(versions.length>1){
+    set('conflict')
+    if(!manual)return
+    const second=check(await store.read(versions[1].id))
+    if(document.querySelector('dialog[open]'))return
+    const choices=[remote,second,data]
+    const pick=prompt(t('동시에 수정된 버전이 있습니다. 유지할 번호를 입력하세요. 이전 버전은 Drive에 남습니다.','同時編集があります。残す番号を入力してください。旧版は Drive に残ります。')+'\n'+choices.map((d,i)=>(i+1)+'. '+(i===2?t('이 기기','この端末'):new Date(versions[i].createdTime).toLocaleString())+' · '+d.title+' ('+d.people.length+')').join('\n'))
+    if(!['1','2','3'].includes(pick))return
+    const selected=choices[Number(pick)-1]
+    if(selected!==data)apply(selected)
+    base={id:await store.write(selected,head.id,versions[1].id),text:encode(selected)}
+    return set(versions.length>2?'conflict':'ok')
+   }
+   if(diff){
+    if((base&&text===base.text)||(!base&&isExample())){
+     apply(remote);base={id:head.id,text:encode(remote)};return set('ok')
+    }
+    set('conflict')
+    if(!manual)return
+    const pick=prompt(t('기록이 다릅니다. 사용할 번호를 입력하세요. 취소하면 동기화를 보류합니다.','内容が異なります。使用する番号を入力してください。キャンセルで保留します。')+
+     '\n1. Drive · '+remote.title+' ('+remote.people.length+')\n2. '+t('이 기기','この端末')+' · '+data.title+' ('+data.people.length+')')
+    if(pick==='1'){apply(remote);base={id:head.id,text:encode(remote)};return set('ok')}
+    if(pick!=='2')return
+   }else if(head&&encode(remote)===text){
+    base={id:head.id,text};return set('ok')
+   }
+   if(!head&&!confirm(t('Drive에 현재 족보를 처음 저장할까요?','現在の家系図を Drive に初めて保存しますか？')+' ('+data.people.length+')'))return disconnect()
+   base={id:await store.write(data,head?.id),text}
+   set('ok')
+  }catch(err){
+   if(err.status===401)disconnect('expired')
+   else set('error')
+   if(manual)alert(t('동기화 실패. 기기 기록을 확인하세요. ','同期失敗。端末のデータを確認してください。 ')+err.message)
+  }finally{
+   busy=false
+   if(mode==='ok')changed()
+  }
+ }
+ setInterval(()=>{if(!document.hidden&&store)sync(false)},30000)
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden&&store)sync(false)})
+ return {open,changed,refresh:()=>set(mode),reset:()=>{if(busy)return false;disconnect();return true}}
+}
+
 function face(p){
  const f=p.sex==='F',old=p.year&&p.year<1956,kid=p.year&&p.year>2008
  const n=[...p.name].reduce((a,c)=>a+c.codePointAt(0),0)%4
@@ -752,6 +1073,7 @@ function annotate(label){
 
 
 
+
 const $=id=>document.getElementById(id)
 const esc=v=>String(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const paths={
@@ -782,10 +1104,24 @@ const t=(a,b)=>state.lang==='ja'?b:a
 const title=()=>state.title||t('우리 가족 족보','わが家の家系図')
 const btn=(id,txt,html,cls='')=>`<button id="${id}" title="${txt}" aria-label="${txt}" class="${cls}">${html}</button>`
 const on=(id,fn)=>$(id).onclick=fn
+const syncData=({title,people})=>({title,people:people.map(({id,name,sex,year,parents,spouse})=>({id,name,sex,year,parents,spouse}))})
+const drive=attachDrive({
+ t,local:()=>syncData(state),
+ isExample:()=>!state.title&&JSON.stringify(state.people)===JSON.stringify(demo()),
+ check(obj){
+  validate(obj.people,state.lang)
+  if(typeof obj.title!=='string'||obj.title.length>50)throw new Error(t('잘못된 제목','無効なタイトル'))
+  return syncData(obj)
+ },
+ apply(data){
+  localStorage.setItem(key+'-before-sync',JSON.stringify(state))
+  state.title=data.title;save(data.people,state.focus)
+ }
+})
 function save(people=state.people,focus=state.focus){
  state.people=people;state.focus=people.some(p=>p.id===focus)?focus:people[0]?.id||''
  try{localStorage.setItem(key,JSON.stringify(state))}catch{alert(t('자동 저장 실패. JSON으로 저장하세요.','自動保存失敗。JSONで保存してください。'))}
- render()
+ render();drive.changed()
 }
 function editor(id,mode){edit(state.people,id,mode,state.lang,save)}
 function render(){
@@ -794,15 +1130,26 @@ function render(){
  const pr=t('인쇄 / PDF','印刷 / PDF'),add=t('가족 추가','家族を追加'),ed=t('정보 수정','情報を編集'),ref=t('기준 인물','基準の人'),tree=t('가계도','家系図'),ls=t('목록','一覧')
  $('nav').innerHTML=`<div class="brand flex"><svg width="36" height="36" viewBox="0 0 36 36"><rect width="36" height="36" fill="#128aed" rx="11"/><path d="M18 10v9M10 25v-6h16v6" stroke="white" stroke-width="2.4" fill="none"/><g fill="white"><circle cx="18" cy="10" r="4"/><circle cx="10" cy="25" r="4"/><circle cx="26" cy="25" r="4"/></g></svg>${t('가족지도','家族マップ')}</div>
  <div class="menu"><button id="lang" class="plain">${icon('globe')}${t('한국어','日本語')}${icon('down',15)}</button><div class="pop" hidden><button id="ko">한국어</button><button id="ja">日本語</button></div></div><i></i>
- <div class="menu"><button id="json">${icon('file')}JSON ${icon('down',15)}</button><div class="pop" hidden><button id="out">${t('JSON 저장','JSONを保存')}</button><button id="import">${t('JSON 불러오기','JSONを読み込む')}</button></div></div>
+ <button id="drive" aria-label="Google Drive"><svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true"><path fill="#17a673" d="M8 2h8L5 21l-4-7z"/><path fill="#ffbd31" d="M8 2h8l7 12h-8z"/><path fill="#2989ef" d="M9 14h14l-4 7H5z"/></svg><span id="driveLabel" aria-live="polite"></span></button>
+ <div class="menu"><button id="json">${icon('file')}JSON ${icon('down',15)}</button><div class="pop" hidden><button id="out">${t('JSON 저장','JSONを保存')}</button><button id="import">${t('JSON 불러오기','JSONを読み込む')}</button><button id="backup">${t('동기화 전 기록 저장','同期前の記録を保存')}</button></div></div>
  ${btn('print',pr,icon('print')+'<span>'+pr+'</span>')}`
  $('heading').innerHTML=`<h1>${esc(title())}</h1>${btn('rename',t('제목 변경','タイトル変更'),icon('edit',17),'plain')}<span class="count">${people.length}${t('명','人')}</span>${btn('add',add,icon('plus')+add,'primary')}`
  $('toolbar').innerHTML=`<label>${icon('person')}<span>${ref}</span><select id="focus" aria-label="${ref}">${people.map(p=>`<option value="${esc(p.id)}" ${p.id===focus?'selected':''}>${esc(p.name)}${people.filter(q=>q.name===p.name).length>1?' ('+(p.year||'?')+')':''}</option>`).join('')}</select></label><div class="tabs">${btn('treeTab',tree,icon('tree')+'<span>'+tree+'</span>',list?'':'active')}${btn('list',ls,icon('list')+'<span>'+ls+'</span>',list?'active':'')}</div>`
  document.querySelector('footer').innerHTML=icon('info',16)+t('인물을 누르면 기준이 바뀝니다. 기준 인물을 다시 누르면 정보를 수정할 수 있습니다.','人物を選ぶと基準が変わります。もう一度押すと編集できます。')+'<div style="flex:1"></div><button class="plain" id="new">'+t('새 족보','新規作成')+'</button><button class="plain" id="demo">'+t('예시 보기','サンプル')+'</button>'
  for(const id of ['lang','json'])on(id,e=>{const pop=$(id).nextElementSibling;pop.hidden=!pop.hidden})
  for(const lang of ['ko','ja'])on(lang,()=>{state.lang=lang;save()})
+ on('drive',drive.open);drive.refresh()
  on('print',()=>window.print());on('add',()=>editor(focus,'add'))
- on('rename',rename);on('out',download);on('import',()=>$('file').click())
+ on('rename',rename);on('out',()=>download(state))
+ $('backup').hidden=true
+ try{
+  const backup=localStorage.getItem(key+'-before-sync')
+  if(backup){
+   $('backup').hidden=false
+   on('backup',()=>download(JSON.parse(backup),t('동기화 전 기록','同期前の記録')))
+  }
+ }catch{}
+ on('import',()=>$('file').click())
  on('new',()=>replace([],''));on('demo',()=>replace(demo(),'9'))
  $('focus').onchange=e=>save(people,e.target.value)
  on('list',()=>{list=true;render()});on('treeTab',()=>{list=false;render()})
@@ -855,10 +1202,11 @@ function rename(){
 }
 function replace(people,focus,title=''){
  if(state.people.length&&!confirm(t('현재 족보를 교체합니다. 저장하지 않은 내용은 사라집니다. 계속할까요?','現在の家系図を置き換えます。未保存の内容は失われます。続けますか？')))return
+ if(!drive.reset())return alert(t('동기화가 끝난 후 다시 시도하세요.','同期後にもう一度お試しください。'))
  state.title=title;save(people,focus)
 }
-function download(){
- const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(state,null,2)],{type:'application/json'}));a.download=title()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),10000)
+function download(data,filename=title()){
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));a.download=filename+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),10000)
 }
 $('file').onchange=async e=>{
  const file=e.target.files[0];if(!file)return
