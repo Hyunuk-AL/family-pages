@@ -138,6 +138,15 @@ rt{font-size:10px;font-weight:500}
  #selectionBar:not([hidden])~.tools{right:8px;padding:2px;gap:0}
  #selectionBar:not([hidden])~.tools #arrange,#selectionBar:not([hidden])~.tools i{display:none}
 }
+.person,:lang(ja) .person{padding:0 10px;gap:9px}
+.person>svg{width:40px;height:40px}
+.person>span{flex:1}
+.nameRow{display:flex;align-items:center;gap:5px}
+.person strong{font-size:16px;min-width:0}
+.age{flex:none;color:#486582;background:#eef4fa;border-radius:6px;padding:3px 5px;font-size:12px;line-height:1.1;font-weight:600}
+.current .age{background:#ffffff30;color:white}
+.person .tick{top:12px;left:7px;right:auto;border-radius:50%;background:white;color:#087feb;line-height:14px}
+.person .tick svg{height:14px;width:14px}
 </style></head>
 <body><header><div class="wrap" id="nav"></div></header>
 <main class="wrap"><section id="heading"></section>
@@ -1097,7 +1106,7 @@ function face(p){
  ${old||(!f&&n===0)?'<g fill="none" stroke="#485060"><circle cx="18.5" cy="24" r="4"/><circle cx="29.5" cy="24" r="4"/><path d="M22.5 24h3"/></g>':''}
  </g></svg>`
 }
-function layout(people){
+function layout(people,legacy=false){
  const map=new Map(people.map(p=>[p.id,p])),level=new Map(),rows=[]
  for(const start of people){
   if(level.has(start.id))continue
@@ -1119,6 +1128,8 @@ function layout(people){
   row.push({pair,w:pair.length===2?360:162})
   width=Math.max(width,row.reduce((a,g)=>a+g.w+56,-56))
  }
+ if(!legacy)return familyLayout(rows,people)
+ // Reconstruct the original coordinate system for saved manual arrangements.
  rows.forEach((row,i)=>{
   const y=i*136+38
   for(const g of row){
@@ -1134,6 +1145,81 @@ function layout(people){
    pair.forEach((p,j)=>pos.set(p.id,{x:pair.length===1?x:x+(j?99:-99),y}))
   }
  })
+ return pos
+}
+
+function ageLabel(person,lang,year=new Date().getFullYear()){
+ if(!person.year||person.year>year)return '–'
+ return (year-person.year)+(lang==='ja'?'歳':'세')
+}
+
+function familyLayout(rows,people){
+ const pos=new Map(),groups=new Map(),children=new Map()
+ const order=new Map(people.map((p,i)=>[p.id,i]))
+ for(const row of rows)for(const g of row){
+  g.parents=new Set(g.pair.flatMap(p=>p.parents))
+  g.before=new Set();g.kids=new Set()
+  for(const p of g.pair){
+   groups.set(p.id,g)
+   for(const id of p.parents){
+    if(!children.has(id))children.set(id,[])
+    children.get(id).push(p)
+   }
+  }
+ }
+ // Compare the siblings themselves, never the birth year of a spouse.
+ for(const [parent,siblings] of children){
+  for(const child of siblings)groups.get(parent).kids.add(child.id)
+  siblings.sort((a,b)=>(a.year??Infinity)-(b.year??Infinity)||order.get(a.id)-order.get(b.id))
+  for(let i=1;i<siblings.length;i++){
+   const earlier=groups.get(siblings[i-1].id),later=groups.get(siblings[i].id)
+   if(earlier!==later)later.before.add(earlier)
+  }
+ }
+ const mean=(xs,fallback)=>xs.length?xs.reduce((a,b)=>a+b,0)/xs.length:fallback
+ function sortRow(row){
+  const pending=new Set([...row].sort((a,b)=>a.target-b.target))
+  for(let i=0;i<row.length;i++){
+   // Intermarried families can impose contradictory sibling orders.
+   const g=[...pending].find(g=>![...g.before].some(other=>pending.has(other)))??pending.values().next().value
+   pending.delete(g);row[i]=g
+  }
+ }
+ function pack(row,y){
+  let end=-Infinity,previous
+  for(const g of row){
+   const siblings=previous&&[...g.parents].some(id=>previous.parents.has(id))
+   const coparents=previous&&[...g.kids].some(id=>previous.kids.has(id))
+   const gap=siblings||coparents?44:136
+   g.x=Math.max(g.target,end+gap+g.w/2)
+   end=g.x+g.w/2;previous=g
+  }
+  const shift=mean(row.map(g=>g.x-g.target),0)
+  for(const g of row){
+   g.x=Math.round(g.x-shift)
+   g.pair.forEach((p,j)=>pos.set(p.id,{x:g.x+(g.pair.length===1?0:j?99:-99),y}))
+  }
+ }
+ // Arrange the two sets of in-laws over their own descendants.
+ for(let i=rows.length-1;i>=0;i--){
+  const row=rows[i]
+  for(const g of row){
+   const kids=g.pair.flatMap(p=>children.get(p.id)??[])
+   g.target=mean(kids.map(c=>pos.get(c.id)?.x).filter(Number.isFinite),0)
+  }
+  sortRow(row);pack(row,i*136+38)
+ }
+ for(const [i,row] of rows.entries()){
+  const parentX=p=>mean(p.parents.map(id=>pos.get(id)?.x).filter(Number.isFinite),null)
+  for(const g of row){
+   if(g.pair.length===2){
+    const [a,b]=g.pair.map(parentX)
+    if(a!==null&&b!==null&&a>b)g.pair.reverse()
+   }
+   g.target=mean(g.pair.map(parentX).filter(Number.isFinite),g.x)
+  }
+  sortRow(row);pack(row,i*136+38)
+ }
  return pos
 }
 
@@ -1557,7 +1643,18 @@ function cleanBends(people,raw){
  const keys=people.flatMap(p=>[p.parents,...p.parents.map(id=>[id])].map(ids=>({id:JSON.stringify([p.id,...ids])})))
  return positions(keys,raw)
 }
-const syncData=({title,people,positions:raw,bends})=>({title,bends:cleanBends(people,bends),positions:positions(people,raw),people:people.map(({id,name,sex,year,parents,spouse})=>({id,name,sex,year,parents,spouse}))})
+function upgradePositions(people,raw,version){
+ const offsets=positions(people,raw)
+ if(version===2||!Object.keys(offsets).length)return offsets
+ const old=layout(people,true),current=layout(people)
+ return Object.fromEntries(people.map(({id})=>{
+  const p=old.get(id),q=current.get(id),offset=offsets[id]??{x:0,y:0}
+  return [id,{x:p.x+offset.x-q.x,y:p.y+offset.y-q.y}]
+ }))
+}
+state.positions=upgradePositions(state.people,state.positions,state.layoutVersion)
+state.layoutVersion=2
+const syncData=({title,people,positions:raw,bends,layoutVersion})=>({title,layoutVersion:2,bends:cleanBends(people,bends),positions:upgradePositions(people,raw,layoutVersion),people:people.map(({id,name,sex,year,parents,spouse})=>({id,name,sex,year,parents,spouse}))})
 const drive=attachDrive({
  t,local:()=>syncData(state),
  isExample:()=>!state.title&&JSON.stringify(state.people)===JSON.stringify(demo()),
@@ -1613,7 +1710,7 @@ function render(){
  const rel=p=>esc(kin(people,focus,p.id,lang))
  if(!people.length){$('view').innerHTML=`<div style="padding:100px 0;text-align:center">${t('가족 추가로 첫 인물을 등록하세요.','「家族を追加」で最初の人物を登録してください。')}</div>`;return}
  if(list){
- $('view').innerHTML=`<div class="scroll"><table><thead><tr>${[t('이름','名前'),t('호칭','呼び方'),t('관계 풀이','続柄の説明'),t('출생년도','生年'),t('부모','親'),t('배우자','配偶者')].map(v=>'<th>'+v+'</th>').join('')}<th class="edit"></th></tr></thead><tbody>${people.map((p,i)=>`<tr class="${p.id===focus?'selected':''}"><td><button class="plain pick" data-i="${i}">${face(p)}${esc(p.name)}</button></td><td>${annotate(rel(p))}</td><td class="explain">${esc(kinDetail(people,focus,p.id,lang))}</td><td>${p.year||'–'}</td><td>${p.parents.map(name).join(', ')||'–'}</td><td>${name(p.spouse)}</td><td class="edit">${btn('e'+i,ed,icon('edit'),'plain')}</td></tr>`).join('')}</tbody></table></div>`
+ $('view').innerHTML=`<div class="scroll"><table><thead><tr>${[t('이름','名前'),t('호칭','呼び方'),t('관계 풀이','続柄の説明'),t('출생연도 · 연 나이','生年・年齢（年末時点）'),t('부모','親'),t('배우자','配偶者')].map(v=>'<th>'+v+'</th>').join('')}<th class="edit"></th></tr></thead><tbody>${people.map((p,i)=>`<tr class="${p.id===focus?'selected':''}"><td><button class="plain pick" data-i="${i}">${face(p)}${esc(p.name)}</button></td><td>${annotate(rel(p))}</td><td class="explain">${esc(kinDetail(people,focus,p.id,lang))}</td><td>${p.year?p.year+' · '+ageLabel(p,lang):'–'}</td><td>${p.parents.map(name).join(', ')||'–'}</td><td>${name(p.spouse)}</td><td class="edit">${btn('e'+i,ed,icon('edit'),'plain')}</td></tr>`).join('')}</tbody></table></div>`
  people.forEach((p,i)=>on('e'+i,()=>editor(p.id,'edit')))
  }else draw(people,focus,rel)
  function name(id){return esc(people.find(p=>p.id===id)?.name||'–')}
@@ -1658,7 +1755,7 @@ function draw(people,focus,rel){
  group.onclick=()=>{groupMode=!groupMode;group.setAttribute('aria-pressed',groupMode)}
  $('view').innerHTML=`<div id="canvas"><div id="tree"><svg width="${width}" height="${height}">${svg}</svg>${people.map((p,i)=>{
  const {x,y}=pos.get(p.id),current=p.id===focus,r=rel(p)
- return `<button class="pick person ${current?'current':''}" data-i="${i}" style="left:${x-81}px;top:${y-38}px" aria-label="${esc(p.name)} · ${r}">${face(p)}<span><strong>${esc(p.name)}</strong><small>${annotate(r)}</small></span>${current?'<b class="tick">'+icon('check',16)+'</b>':''}</button>`
+ return `<button class="pick person ${current?'current':''}" data-i="${i}" style="left:${x-81}px;top:${y-38}px" aria-label="${esc(p.name)} · ${ageLabel(p,state.lang)} · ${r}">${face(p)}<span><span class="nameRow"><strong>${esc(p.name)}</strong><b class="age">${ageLabel(p,state.lang)}</b></span><small>${annotate(r)}</small></span>${current?'<b class="tick">'+icon('check',16)+'</b>':''}</button>`
  }).join('')}</div></div>
  <div id="selectionBar" hidden><strong id="selectionCount" aria-live="polite"></strong><button id="deselect" class="plain">${t('선택 해제','選択解除')} ×</button></div>
  <div id="kinTip" hidden></div>
@@ -1684,7 +1781,7 @@ function draw(people,focus,rel){
  const arrange=$('arrange')
  arrange.hidden=!Object.keys(state.positions).length&&!Object.keys(state.bends).length
  arrange.onclick=()=>{
-  if(confirm(t('옮긴 위치를 초기화하고 자동으로 배치할까요?','移動した位置をリセットして自動配置しますか？'))){
+  if(confirm(t('옮긴 위치와 연결선을 초기화하고 형제자매를 연장자순으로 배치할까요?','位置と線をリセットし、きょうだいを年上から並べますか？'))){
    state.positions={};state.bends={};save()
   }
  }
@@ -1748,7 +1845,7 @@ function draw(people,focus,rel){
    trace(edge=>edge.childId===id||edge.parentIds.includes(id))
    if(id===focus)return
    const p=people[card.dataset.i],detail=kinDetail(people,focus,id,state.lang)
-   tip.innerHTML=`<strong>${esc(p.name)} · ${rel(p)}</strong><div>${esc(detail)}</div>`
+   tip.innerHTML=`<strong>${esc(p.name)} · ${rel(p)}</strong><div>${esc(detail)}</div><div>${p.year?p.year+t('년생 · 연 나이 ','年生まれ · 年末時点 ')+ageLabel(p,state.lang):t('출생연도 미등록','生年未登録')}</div>`
    tip.hidden=false
    const rect=card.getBoundingClientRect(),view=c.getBoundingClientRect()
    tip.style.left=Math.max(6,Math.min(c.clientWidth-tip.offsetWidth-6,rect.left-view.left+(rect.width-tip.offsetWidth)/2))+'px'
@@ -1864,10 +1961,10 @@ function rename(){
  d.returnValue='';d.onclose=()=>{if(d.returnValue==='ok'){state.title=input.value.trim();save()}}
  d.showModal();input.select()
 }
-function replace(people,focus,title='',raw={},bends={}){
+function replace(people,focus,title='',raw={},bends={},version){
  if(state.people.length&&!confirm(t('현재 족보를 교체합니다. 저장하지 않은 내용은 사라집니다. 계속할까요?','現在の家系図を置き換えます。未保存の内容は失われます。続けますか？')))return
  if(!drive.reset())return alert(t('동기화가 끝난 후 다시 시도하세요.','同期後にもう一度お試しください。'))
- state.bends=cleanBends(people,bends);state.positions=positions(people,raw);state.title=title;save(people,focus)
+ state.bends=cleanBends(people,bends);state.positions=upgradePositions(people,raw,version);state.title=title;save(people,focus)
 }
 function download(data,filename=title()){
  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));a.download=filename+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),10000)
@@ -1875,7 +1972,7 @@ function download(data,filename=title()){
 $('file').onchange=async e=>{
  const file=e.target.files[0];if(!file)return
  e.target.value=''
- try{const obj=JSON.parse(await file.text());validate(obj.people,state.lang);replace(obj.people,obj.focus,typeof obj.title==='string'?obj.title.slice(0,50):'',obj.positions,obj.bends)}
+ try{const obj=JSON.parse(await file.text());validate(obj.people,state.lang);replace(obj.people,obj.focus,typeof obj.title==='string'?obj.title.slice(0,50):'',obj.positions,obj.bends,obj.layoutVersion)}
  catch(err){alert(t('JSON 불러오기 실패','読み込み失敗')+' — '+err.message)}
 }
 render()
