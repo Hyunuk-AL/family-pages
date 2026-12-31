@@ -97,7 +97,13 @@ rt{font-size:10px;font-weight:500}
 #canvas{user-select:none;-webkit-user-select:none}
 .person{cursor:grab;touch-action:none}
 .person.moving{z-index:2;cursor:grabbing;box-shadow:0 7px 22px #1288ec42;outline:2px solid #56b5fa}
-#arrange{color:#087fdf;font-size:13px}
+#arrange{margin-left:auto;height:44px;color:#0874c9;background:#eff8ff;border-color:#cfe7fb;font-size:15px}
+#arrange:hover{background:#e0f2ff}
+#arrange+#add{margin-left:0}
+#undoArrange{color:#0874c9;font-size:13px}
+@media(max-width:720px){#arrange{padding:0 10px;font-size:13px}}
+@media(max-width:460px){#heading:has(#arrange) .count{display:none}#arrange,#arrange+#add{height:39px;padding:0 8px;gap:4px}#heading h1{font-size:18px}#rename{padding:0 3px}}
+@media(max-width:360px){#arrange svg{display:none}}
 #groupMode{margin-left:auto;padding:0 12px;font-size:13px}
 #groupMode[aria-pressed=true]{color:#087fdf;background:#e4f3ff}
 .relation .hit{pointer-events:stroke;cursor:move;vector-effect:non-scaling-stroke}
@@ -136,7 +142,7 @@ rt{font-size:10px;font-weight:500}
  #selectionBar{bottom:16px;left:8px;font-size:12px;gap:3px;padding:0 5px}
  #selectionBar button{padding:0 2px;font-size:12px}
  #selectionBar:not([hidden])~.tools{right:8px;padding:2px;gap:0}
- #selectionBar:not([hidden])~.tools #arrange,#selectionBar:not([hidden])~.tools i{display:none}
+ #selectionBar:not([hidden])~.tools #undoArrange,#selectionBar:not([hidden])~.tools i{display:none}
 }
 .person,:lang(ja) .person{padding:0 10px;gap:9px}
 .person>svg{width:40px;height:40px}
@@ -1372,7 +1378,7 @@ function pathData(points){
  return points.map((p,i)=>`${i?'L':'M'}${p.x} ${p.y}`).join('')
 }
 
-function links(people,pos,bends={},edges=[]){
+function links(people,pos,bends={},edges=[],metrics=null){
  edges.length=0
  const lookup=new Map(people.map(p=>[p.id,p]))
  const relations=[],couples=[],used=[],routes=[],marriages=[],colors=new Map(),branches=new Map()
@@ -1429,6 +1435,22 @@ function links(people,pos,bends={},edges=[]){
    used.push(...runs)
   }
  }
+ if(metrics){
+  metrics.crossings=0;metrics.overlap=0;metrics.length=0;metrics.turns=0
+  for(const {runs} of [...routes,...marriages])metrics.turns+=Math.max(0,runs.length-1)
+  for(let i=0;i<used.length;i++){
+   const a=used[i]
+   metrics.length+=a.hi-a.lo
+   for(let j=0;j<i;j++){
+    const b=used[j]
+    if(a.family===b.family)continue
+    if(a.vertical===b.vertical){
+     if(Math.abs(a.at-b.at)<laneGap)metrics.overlap+=overlap(a.lo,a.hi,b.lo,b.hi)
+    }else if(a.at>b.lo&&a.at<b.hi&&b.at>a.lo&&b.at<a.hi)metrics.crossings++
+   }
+  }
+  return
+ }
  for(const {family,d,runs,edge,index} of routes){
   const bridges=[]
   for(const next of [...routes.slice(index+1),...marriages]){
@@ -1446,6 +1468,135 @@ function links(people,pos,bends={},edges=[]){
   relations.push(`<g class="relation" data-edge="${index}"><path d="${d}" fill="none" stroke="${edge.color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"${bridges.length?` mask="url(#family-gap-${index})"`:''}/><path class="hit" d="${d}" fill="none" stroke="transparent" stroke-width="14"/>${bendsMask}</g>`)
  }
  return relations.join('')+couples.join('')
+}
+
+
+
+// Evaluate the actual routed lines, including the detours around unrelated people.
+function layoutCost(people,pos){
+ const m={}
+ links(people,pos,{},[],m)
+ return m.crossings*12000+m.overlap*100+m.turns*42+m.length+frame(pos).width*.65
+}
+
+function optimizeComponent(people){
+ const initial=layout(people)
+ if(people.length<3)return initial
+ const byId=new Map(people.map(p=>[p.id,p])),rows=new Map(),owner=new Map(),children=new Map()
+ for(const p of people){
+  for(const id of p.parents){
+   if(!children.has(id))children.set(id,[])
+   children.get(id).push(p)
+  }
+  if(owner.has(p.id))continue
+  const pair=p.spouse?[p,byId.get(p.spouse)]:[p]
+  pair.sort((a,b)=>initial.get(a.id).x-initial.get(b.id).x)
+  const y=initial.get(p.id).y
+  if(!rows.has(y))rows.set(y,[])
+  const block={pair,parents:new Set(pair.flatMap(q=>q.parents)),before:new Set(),half:pair.length===2?180:81}
+  for(const q of pair)owner.set(q.id,block)
+  rows.get(y).push(block)
+ }
+ const levels=[...rows.keys()].sort((a,b)=>a-b)
+ for(const siblings of children.values()){
+  siblings.sort((a,b)=>initial.get(a.id).x-initial.get(b.id).x)
+  for(let i=1;i<siblings.length;i++){
+   const first=owner.get(siblings[i-1].id),last=owner.get(siblings[i].id)
+   if(first!==last)last.before.add(first)
+  }
+ }
+ const shared=(set,other)=>[...set].some(id=>other.has(id))
+ for(const block of new Set(owner.values())){
+  block.kids=new Set(block.pair.flatMap(q=>children.get(q.id)??[]).map(q=>q.id))
+ }
+ let best=initial,cost=layoutCost(people,best),pos=new Map(initial)
+ const centre=xs=>(Math.min(...xs)+Math.max(...xs))/2
+ const x=id=>pos.get(id).x
+ function align(y,up,reorder){
+  const row=rows.get(y)
+  for(const g of row){
+   const origin=centre(g.pair.map(q=>x(q.id)))
+   const points=up?[...g.kids].map(x):g.pair.flatMap(p=>{
+    if(!p.parents.length)return []
+    // Align the child card, not its spouse, with its own parents.
+    return [centre(p.parents.map(x))+origin-x(p.id)]
+   })
+   g.target=points.length?centre(points):origin
+  }
+  if(reorder){
+   const pending=new Set([...row].sort((a,b)=>a.target-b.target))
+   for(let i=0;i<row.length;i++){
+    const next=[...pending].find(g=>![...g.before].some(prev=>pending.has(prev)))??pending.values().next().value
+    pending.delete(next);row[i]=next
+   }
+  }
+  // Isotonic regression keeps the chosen order while distributing required
+  // spacing across both sides instead of pushing the whole row to the right.
+  const pools=[]
+  let offset=0,prev
+  for(const g of row){
+   if(prev){
+    const close=shared(g.parents,prev.parents)||shared(g.kids,prev.kids)
+    offset+=prev.half+g.half+(close?44:136)
+   }
+   prev=g;g.offset=offset
+   pools.push({blocks:[g],mean:g.target-offset})
+   while(pools.length>1&&pools.at(-2).mean>pools.at(-1).mean){
+    const b=pools.pop(),a=pools.at(-1)
+    a.mean=(a.mean*a.blocks.length+b.mean*b.blocks.length)/(a.blocks.length+b.blocks.length)
+    a.blocks.push(...b.blocks)
+   }
+  }
+  for(const pool of pools)for(const g of pool.blocks){
+   const cx=Math.round(pool.mean+g.offset)
+   g.pair.forEach((p,i)=>pos.set(p.id,{x:cx+(g.pair.length===1?0:i?99:-99),y}))
+  }
+ }
+ for(let pass=0;pass<(people.length>120?2:6);pass++){
+  const up=pass%2===0
+  for(const y of up?[...levels].reverse():levels)align(y,up,pass>=2)
+  const score=layoutCost(people,pos)
+  if(score<cost){best=new Map(pos);cost=score}
+ }
+ // A final bottom-up pass centres parents over children in available space.
+ // Leave siblings at least 24px apart and keep distinct families separate.
+ pos=new Map(best)
+ for(const y of [...levels].reverse()){
+  const row=rows.get(y).sort((a,b)=>x(a.pair[0].id)-x(b.pair[0].id))
+  for(const [index,g] of row.entries()){
+   if(!g.kids.size)continue
+   const origin=centre(g.pair.map(q=>x(q.id)))
+   const limit=(adjacent,sign)=>{
+    if(!adjacent)return sign*Infinity
+    const near=shared(g.parents,adjacent.parents)||shared(g.kids,adjacent.kids)
+    return centre(adjacent.pair.map(q=>x(q.id)))-sign*(g.half+adjacent.half+(near?24:136))
+   }
+   const target=centre([...g.kids].map(x))
+   const dx=Math.round(Math.max(limit(row[index-1],-1),Math.min(limit(row[index+1],1),target)))-origin
+   for(const q of g.pair)pos.set(q.id,{x:x(q.id)+dx,y})
+  }
+ }
+ return layoutCost(people,pos)<cost?pos:best
+}
+
+function optimizedLayout(people){
+ const neighbors=new Map(people.map(p=>[p.id,new Set()]))
+ for(const p of people)for(const id of [...p.parents,p.spouse]){
+  if(!id)continue
+  neighbors.get(p.id).add(id);neighbors.get(id).add(p.id)
+ }
+ const result=new Map()
+ let start=0
+ for(const p of people){
+  if(result.has(p.id))continue
+  const ids=new Set([p.id])
+  for(const id of ids)for(const next of neighbors.get(id))ids.add(next)
+  const positions=optimizeComponent(people.filter(q=>ids.has(q.id)))
+  const bounds=frame(positions)
+  for(const [id,point] of positions)result.set(id,{x:point.x-bounds.left+start,y:point.y})
+  start+=bounds.width+160
+ }
+ return result
 }
 
 const CARD_SPACING = { x: 174, y: 88 };
@@ -1597,9 +1748,12 @@ function annotate(label){
 
 
 
+
 const $=id=>document.getElementById(id)
 const esc=v=>String(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const paths={
+ arrange:'M9 3h6v5H9zM12 8v4M4 15v-3h16v3M12 12v3M1 16h6v5H1zM9 16h6v5H9zM17 16h6v5h-6z',
+ undo:'M9 4 3 10l6 6M3 10h11a7 7 0 0 1 7 7v2',
  area:'M8 3H4a1 1 0 0 0-1 1v4m0 4v3m0 4v1a1 1 0 0 0 1 1h4m4-18h3m4 0h1a1 1 0 0 1 1 1v4m-9 4 10 4-4 1.5L16 22z',
  pan:'M12 2v20M2 12h20M8 6l4-4 4 4M8 18l4 4 4-4M6 8l-4 4 4 4M18 8l4 4-4 4',
  group:'M12 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M1 21v-2a7 5 0 0 1 14 0v2M16 4a4 4 0 0 1 0 8M18 14q5 1 5 7',
@@ -1654,7 +1808,7 @@ function upgradePositions(people,raw,version){
 }
 state.positions=upgradePositions(state.people,state.positions,state.layoutVersion)
 state.layoutVersion=2
-const syncData=({title,people,positions:raw,bends,layoutVersion})=>({title,layoutVersion:2,bends:cleanBends(people,bends),positions:upgradePositions(people,raw,layoutVersion),people:people.map(({id,name,sex,year,parents,spouse})=>({id,name,sex,year,parents,spouse}))})
+const syncData=({title,people,positions:raw,bends,layoutVersion,arranged})=>({title,layoutVersion:2,arranged:arranged===true,bends:cleanBends(people,bends),positions:upgradePositions(people,raw,layoutVersion),people:people.map(({id,name,sex,year,parents,spouse})=>({id,name,sex,year,parents,spouse}))})
 const drive=attachDrive({
  t,local:()=>syncData(state),
  isExample:()=>!state.title&&JSON.stringify(state.people)===JSON.stringify(demo()),
@@ -1665,14 +1819,17 @@ const drive=attachDrive({
  },
  apply(data){
   localStorage.setItem(key+'-before-sync',JSON.stringify(state))
-  state.bends=data.bends;state.positions=data.positions;state.title=data.title;save(data.people,state.focus)
+  state.arranged=data.arranged;state.bends=data.bends;state.positions=data.positions;state.title=data.title;save(data.people,state.focus)
  }
 })
 function persist(){
  try{localStorage.setItem(key,JSON.stringify(state))}catch{alert(t('자동 저장 실패. JSON으로 저장하세요.','自動保存失敗。JSONで保存してください。'))}
  drive.changed()
 }
+let beforeArrange=null
+const arrangedCache=new WeakMap()
 function save(people=state.people,focus=state.focus){
+ if(people!==state.people)beforeArrange=null
  state.people=people;state.focus=people.some(p=>p.id===focus)?focus:people[0]?.id||''
  state.positions=positions(people,state.positions)
  persist();render()
@@ -1727,7 +1884,8 @@ window.addEventListener('keyup',e=>{if(e.code==='Space')releasePan()})
 window.addEventListener('blur',releasePan)
 
 function draw(people,focus,rel){
- const auto=layout(people),pos=new Map(auto)
+ if(state.arranged&&!arrangedCache.has(people))arrangedCache.set(people,optimizedLayout(people))
+ const auto=state.arranged?arrangedCache.get(people):layout(people),pos=new Map(auto)
  state.positions=positions(people,state.positions)
  for(const [id,d] of Object.entries(state.positions)){
   const a=auto.get(id)
@@ -1760,7 +1918,7 @@ function draw(people,focus,rel){
  <div id="selectionBar" hidden><strong id="selectionCount" aria-live="polite"></strong><button id="deselect" class="plain">${t('선택 해제','選択解除')} ×</button></div>
  <div id="kinTip" hidden></div>
  <div class="legend"><svg width="24" height="13"><path d="M1 2h22" stroke="${relationColors[0]}" stroke-width="2"/><path d="M1 6h22" stroke="${relationColors[1]}" stroke-width="2"/><path d="M1 10h22" stroke="${relationColors[2]}" stroke-width="2"/></svg>${t('부모별로 다른 색','親ごとの色')}<i></i><span style="color:#f37992">♥</span>${t('배우자','配偶者')}</div>
- <div class="tools"><button id="arrange" class="plain" hidden>${t('자동 배치','自動配置')}</button>${btn('minus',t('축소','縮小'),icon('minus'),'plain')}<span id="zoom"></span>${btn('plus',t('확대','拡大'),icon('plus'),'plain')}<i></i>${btn('fit',t('화면에 맞추기','全体表示'),icon('fit'),'plain')}</div>`
+ <div class="tools">${btn('undoArrange',t('정렬 전으로 되돌리기','整列前に戻す'),icon('undo',16)+t('되돌리기','元に戻す'),'plain')}${btn('minus',t('축소','縮小'),icon('minus'),'plain')}<span id="zoom"></span>${btn('plus',t('확대','拡大'),icon('plus'),'plain')}<i></i>${btn('fit',t('화면에 맞추기','全体表示'),icon('fit'),'plain')}</div>`
  const c=$('canvas'),tree=$('tree')
  let z,x,y,drag
  function paint(){tree.style.transform=`translate(${x}px,${y}px) scale(${z})`;$('zoom').textContent=Math.round(z*100)+'%'}
@@ -1778,13 +1936,22 @@ function draw(people,focus,rel){
  }
  function zoom(by){const scale=Math.min(2.5,Math.max(.03,z*by))/z;x=c.clientWidth/2+(x-c.clientWidth/2)*scale;y=c.clientHeight/2+(y-c.clientHeight/2)*scale;z*=scale;paint()}
  on('fit',()=>fit());on('plus',()=>zoom(1.15));on('minus',()=>zoom(1/1.15))
- const arrange=$('arrange')
- arrange.hidden=!Object.keys(state.positions).length&&!Object.keys(state.bends).length
- arrange.onclick=()=>{
-  if(confirm(t('옮긴 위치와 연결선을 초기화하고 형제자매를 연장자순으로 배치할까요?','位置と線をリセットし、きょうだいを年上から並べますか？'))){
-   state.positions={};state.bends={};save()
+ const arrangeTitle=t('가족 그룹과 연결선 자동 정렬','家族と接続線を自動整列')
+ $('add').insertAdjacentHTML('beforebegin',btn('arrange',arrangeTitle,icon('arrange')+t('정렬','整列')))
+ $('undoArrange').hidden=!beforeArrange
+ on('arrange',()=>{
+  if(!state.arranged||Object.keys(state.positions).length||Object.keys(state.bends).length){
+   beforeArrange={positions:state.positions,bends:state.bends,arranged:!!state.arranged}
   }
- }
+  state.arranged=true;state.positions={};state.bends={}
+  save()
+  fit()
+ })
+ on('undoArrange',()=>{
+  if(!beforeArrange)return
+  Object.assign(state,beforeArrange);beforeArrange=null
+  save();fit()
+ })
  const cards=new Map(people.map((p,i)=>[p.id,tree.querySelector(`[data-i="${i}"]`)]))
  const box=document.createElement('div'),tip=$('kinTip')
  box.id='marquee';box.hidden=true;c.append(box)
@@ -1935,7 +2102,7 @@ function draw(people,focus,rel){
     else delete state.bends[drag.edge.key]
    }else{
     state.positions=Object.fromEntries([...pos].map(([id,p])=>[id,{x:p.x-auto.get(id).x,y:p.y-auto.get(id).y}]).filter(([,p])=>p.x||p.y))
-    arrange.hidden=false
+    beforeArrange=null;$('undoArrange').hidden=true
     persist()
    }
    redraw()
@@ -1961,10 +2128,10 @@ function rename(){
  d.returnValue='';d.onclose=()=>{if(d.returnValue==='ok'){state.title=input.value.trim();save()}}
  d.showModal();input.select()
 }
-function replace(people,focus,title='',raw={},bends={},version){
+function replace(people,focus,title='',raw={},bends={},version,arranged=false){
  if(state.people.length&&!confirm(t('현재 족보를 교체합니다. 저장하지 않은 내용은 사라집니다. 계속할까요?','現在の家系図を置き換えます。未保存の内容は失われます。続けますか？')))return
  if(!drive.reset())return alert(t('동기화가 끝난 후 다시 시도하세요.','同期後にもう一度お試しください。'))
- state.bends=cleanBends(people,bends);state.positions=upgradePositions(people,raw,version);state.title=title;save(people,focus)
+ state.arranged=arranged===true;state.bends=cleanBends(people,bends);state.positions=upgradePositions(people,raw,version);state.title=title;save(people,focus)
 }
 function download(data,filename=title()){
  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));a.download=filename+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),10000)
@@ -1972,7 +2139,7 @@ function download(data,filename=title()){
 $('file').onchange=async e=>{
  const file=e.target.files[0];if(!file)return
  e.target.value=''
- try{const obj=JSON.parse(await file.text());validate(obj.people,state.lang);replace(obj.people,obj.focus,typeof obj.title==='string'?obj.title.slice(0,50):'',obj.positions,obj.bends,obj.layoutVersion)}
+ try{const obj=JSON.parse(await file.text());validate(obj.people,state.lang);replace(obj.people,obj.focus,typeof obj.title==='string'?obj.title.slice(0,50):'',obj.positions,obj.bends,obj.layoutVersion,obj.arranged)}
  catch(err){alert(t('JSON 불러오기 실패','読み込み失敗')+' — '+err.message)}
 }
 render()
