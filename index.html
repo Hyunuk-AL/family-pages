@@ -145,13 +145,14 @@ rt{font-size:10px;font-weight:500}
  #selectionBar:not([hidden])~.tools #undoArrange,#selectionBar:not([hidden])~.tools i{display:none}
 }
 .person,:lang(ja) .person{padding:0 10px;gap:9px}
-.person>svg{width:40px;height:40px}
+.person .portrait{display:flex;align-items:center;flex-direction:column;gap:2px;flex:0 0 57px}
+.portrait svg{width:37px;height:37px}
 .person>span{flex:1}
-.nameRow{display:flex;align-items:center;gap:5px}
+.person,:lang(ja) .person{padding:0 8px;gap:7px}
 .person strong{font-size:16px;min-width:0}
-.age{flex:none;color:#486582;background:#eef4fa;border-radius:6px;padding:3px 5px;font-size:12px;line-height:1.1;font-weight:600}
+.age{flex:none;color:#486582;background:#eef4fa;border-radius:6px;padding:2px 4px;font-size:11px;line-height:1.1;font-weight:600}
 .current .age{background:#ffffff30;color:white}
-.person .tick{top:12px;left:7px;right:auto;border-radius:50%;background:white;color:#087feb;line-height:14px}
+.person .tick{top:9px;left:12px;right:auto;border-radius:50%;background:white;color:#087feb;line-height:14px}
 .person .tick svg{height:14px;width:14px}
 </style></head>
 <body><header><div class="wrap" id="nav"></div></header>
@@ -534,7 +535,9 @@ function eligibleParent(parent, childYear, currentYear = new Date().getFullYear(
 
 const fields = {
   ko: {
-    add: '인물 추가', edit: '인물 수정', name: '이름', sex: '성별', year: '출생 연도',
+    add: '인물 추가', edit: '인물 수정', name: '이름', sex: '성별', year: '출생 연도', month: '생일 (월)', day: '생일 (일)',
+    birthHelp: '월과 일을 입력하면 오늘 기준 만 나이가 표시됩니다. 연도만 입력하면 나이 범위가 표시됩니다.',
+    birthdayError: '생년월일을 확인하세요. 월과 일은 함께 입력하거나 둘 다 비워 주세요. 미래 날짜는 등록할 수 없습니다.',
     female: '여성', male: '남성', optional: '선택 입력', select: '선택 안 함',
     relation: '어떤 관계인가요?', anchor: '연결할 인물', parent: '부모',
     child: '자녀', spouse: '배우자', sibling: '형제자매', independent: '별도 인물',
@@ -558,7 +561,9 @@ const fields = {
     married: '이 인물의 배우자가 이미 등록되어 있습니다.'
   },
   ja: {
-    add: '人物を追加', edit: '人物を編集', name: '名前', sex: '性別', year: '出生年',
+    add: '人物を追加', edit: '人物を編集', name: '名前', sex: '性別', year: '出生年', month: '月', day: '日',
+    birthHelp: '月日を入力すると今日の満年齢を表示します。年のみの場合は年齢の範囲を表示します。',
+    birthdayError: '生年月日を確認してください。月と日は両方入力するか両方空欄にしてください。未来の日付は登録できません。',
     female: '女性', male: '男性', optional: '任意', select: '未選択',
     relation: 'どのような関係ですか？', anchor: 'つながりを登録する相手', parent: '親',
     child: '子', spouse: '配偶者', sibling: 'きょうだい', independent: '単独で追加',
@@ -583,6 +588,15 @@ const fields = {
   }
 };
 
+function validBirthday({year, month, day}, today = new Date()) {
+  if (month == null && day == null) return true;
+  if (![year, month, day].every(Number.isInteger) || year < 1 || month < 1 || month > 12 || day < 1) return false;
+  const birthday = new Date(0);
+  birthday.setFullYear(year, month - 1, day);
+  birthday.setHours(0, 0, 0, 0);
+  return birthday.getMonth() === month - 1 && birthday.getDate() === day && birthday <= today;
+}
+
 /** Checks a complete family graph before it is rendered or stored. */
 function validate(people, lang = 'ko') {
   const t = fields[lang] ?? fields.ko;
@@ -599,6 +613,7 @@ function validate(people, lang = 'ko') {
         || (person.spouse !== null && typeof person.spouse !== 'string')) {
       throw new Error(t.invalid);
     }
+    if (!validBirthday(person)) throw new Error(t.birthdayError);
     if (byId.has(person.id)) throw new Error(t.duplicate);
     byId.set(person.id, person);
   }
@@ -713,6 +728,11 @@ function edit(people, id, mode, lang, save) {
         <label>${t.sex}<select name="sex"><option value="M">${t.male}</option><option value="F">${t.female}</option></select></label>
         <label>${t.year}<input name="year" type="number" min="1" max="${new Date().getFullYear()}" step="1" placeholder="${t.optional}"></label>
       </div>
+      <div class="family-edit-row">
+        <label>${t.month}<input name="month" type="number" min="1" max="12" step="1" inputmode="numeric" placeholder="${t.optional}"></label>
+        <label>${t.day}<input name="day" type="number" min="1" max="31" step="1" inputmode="numeric" placeholder="${t.optional}"></label>
+      </div>
+      <p>${t.birthHelp}</p>
       <div data-add hidden>
         <label>${t.relation}<select name="relation"></select></label>
         <label data-anchor>${t.anchor}<select name="anchor"></select></label>
@@ -876,6 +896,8 @@ function edit(people, id, mode, lang, save) {
     input('personName').value = original.name;
     input('sex').value = original.sex;
     input('year').value = original.year ?? '';
+    input('month').value = original.month ?? '';
+    input('day').value = original.day ?? '';
     const available = people.filter(person => person.id !== original.id);
     const partners = available.filter(person => person.spouse === null || person.spouse === original.id);
     section('[data-parents]').hidden = false;
@@ -955,12 +977,15 @@ function edit(people, id, mode, lang, save) {
       id: original && editing ? original.id : availableId(next),
       name,
       year: input('year').value === '' ? null : input('year').valueAsNumber,
+      month: input('month').valueAsNumber || null,
+      day: input('day').valueAsNumber || null,
       sex: input('sex').value,
       parents: [],
       spouse: null
     };
 
     try {
+      if (!validBirthday(person)) throw new Error(t.birthdayError);
       if (editing) {
         const formerSpouse = cloned.get(original.spouse);
         if (formerSpouse) formerSpouse.spouse = null;
@@ -1252,9 +1277,23 @@ function layout(people,legacy=false){
  return pos
 }
 
-function ageLabel(person,lang,year=new Date().getFullYear()){
- if(!person.year||person.year>year)return '–'
- return (year-person.year)+(lang==='ja'?'歳':'세')
+function ageLabel({year,month,day},lang,today=new Date()){
+ if(!year||year>today.getFullYear())return '–'
+ const years=today.getFullYear()-year
+ const md=(today.getMonth()+1)*100+today.getDate()
+ const format=n=>lang==='ja'?n+'歳':'만 '+n+'세'
+ if(!month||!day){
+  if(years===0||md===1231)return format(years)
+  return format((years-1)+(lang==='ja'?'～':'~')+years)
+ }
+ const age=years-Number(md<month*100+day)
+ return age<0?'–':format(age)
+}
+
+function birthLabel({year,month,day}){
+ if(!year)return '–'
+ if(!month||!day)return String(year)
+ return [year,String(month).padStart(2,'0'),String(day).padStart(2,'0')].join('.')
 }
 
 function familyLayout(rows,people){
@@ -1942,7 +1981,7 @@ function upgradePositions(people,raw,version){
 }
 state.positions=upgradePositions(state.people,state.positions,state.layoutVersion)
 state.layoutVersion=2
-const syncData=({title,people,positions:raw,bends,layoutVersion,arranged,arrangeAnchor})=>({title,layoutVersion:2,arrangeAnchor:people.some(p=>p.id===arrangeAnchor)?arrangeAnchor:null,arranged:arranged===true,bends:cleanBends(people,bends),positions:upgradePositions(people,raw,layoutVersion),people:people.map(({id,name,sex,year,parents,spouse})=>({id,name,sex,year,parents,spouse}))})
+const syncData=({title,people,positions:raw,bends,layoutVersion,arranged,arrangeAnchor})=>({title,layoutVersion:2,arrangeAnchor:people.some(p=>p.id===arrangeAnchor)?arrangeAnchor:null,arranged:arranged===true,bends:cleanBends(people,bends),positions:upgradePositions(people,raw,layoutVersion),people:people.map(({id,name,sex,year,month,day,parents,spouse})=>({id,name,sex,year,month,day,parents,spouse}))})
 const drive=attachDrive({
  t,local:()=>syncData(state),
  isExample:()=>!state.title&&JSON.stringify(state.people)===JSON.stringify(demo()),
@@ -2021,7 +2060,7 @@ function render(){
  const rel=p=>esc(kin(people,focus,p.id,lang))
  if(!people.length){$('view').innerHTML=`<div style="padding:100px 0;text-align:center">${t('가족 추가로 첫 인물을 등록하세요.','「家族を追加」で最初の人物を登録してください。')}</div>`;return}
  if(list){
- $('view').innerHTML=`<div class="scroll"><table><thead><tr>${[t('이름','名前'),t('호칭','呼び方'),t('관계 풀이','続柄の説明'),t('출생연도 · 연 나이','生年・年齢（年末時点）'),t('부모','親'),t('배우자','配偶者')].map(v=>'<th>'+v+'</th>').join('')}<th class="edit"></th></tr></thead><tbody>${people.map((p,i)=>`<tr class="${p.id===focus?'selected':''}"><td><button class="plain pick" data-i="${i}">${face(p)}${esc(p.name)}</button></td><td>${annotate(rel(p))}</td><td class="explain">${esc(kinDetail(people,focus,p.id,lang))}</td><td>${p.year?p.year+' · '+ageLabel(p,lang):'–'}</td><td>${p.parents.map(name).join(', ')||'–'}</td><td>${name(p.spouse)}</td><td class="edit">${btn('e'+i,ed,icon('edit'),'plain')}</td></tr>`).join('')}</tbody></table></div>`
+ $('view').innerHTML=`<div class="scroll"><table><thead><tr>${[t('이름','名前'),t('호칭','呼び方'),t('관계 풀이','続柄の説明'),t('생년월일 · 만 나이','生年月日・満年齢'),t('부모','親'),t('배우자','配偶者')].map(v=>'<th>'+v+'</th>').join('')}<th class="edit"></th></tr></thead><tbody>${people.map((p,i)=>`<tr class="${p.id===focus?'selected':''}"><td><button class="plain pick" data-i="${i}">${face(p)}${esc(p.name)}</button></td><td>${annotate(rel(p))}</td><td class="explain">${esc(kinDetail(people,focus,p.id,lang))}</td><td>${p.year?birthLabel(p)+' · '+ageLabel(p,lang):'–'}</td><td>${p.parents.map(name).join(', ')||'–'}</td><td>${name(p.spouse)}</td><td class="edit">${btn('e'+i,ed,icon('edit'),'plain')}</td></tr>`).join('')}</tbody></table></div>`
  people.forEach((p,i)=>on('e'+i,()=>editor(p.id,'edit')))
  }else draw(people,focus,rel)
  function name(id){return esc(people.find(p=>p.id===id)?.name||'–')}
@@ -2070,7 +2109,7 @@ function draw(people,focus,rel){
  group.onclick=()=>{groupMode=!groupMode;group.setAttribute('aria-pressed',groupMode)}
  $('view').innerHTML=`<div id="canvas"><div id="tree"><svg width="${width}" height="${height}">${svg}</svg>${people.map((p,i)=>{
  const {x,y}=pos.get(p.id),current=p.id===focus,r=rel(p)
- return `<button class="pick person ${current?'current':''}" data-i="${i}" style="left:${x-81}px;top:${y-38}px" aria-label="${esc(p.name)} · ${ageLabel(p,state.lang)} · ${r}">${face(p)}<span><span class="nameRow"><strong>${esc(p.name)}</strong><b class="age">${ageLabel(p,state.lang)}</b></span><small>${annotate(r)}</small></span>${current?'<b class="tick">'+icon('check',16)+'</b>':''}</button>`
+ return `<button class="pick person ${current?'current':''}" data-i="${i}" style="left:${x-81}px;top:${y-38}px" aria-label="${esc(p.name)} · ${ageLabel(p,state.lang)} · ${r}"><span class="portrait">${face(p)}<b class="age">${ageLabel(p,state.lang)}</b></span><span><strong>${esc(p.name)}</strong><small>${annotate(r)}</small></span>${current?'<b class="tick">'+icon('check',16)+'</b>':''}</button>`
  }).join('')}</div></div>
  <div id="selectionBar" hidden><strong id="selectionCount" aria-live="polite"></strong><button id="deselect" class="plain">${t('선택 해제','選択解除')} ×</button></div>
  <div id="kinTip" hidden></div>
@@ -2177,7 +2216,7 @@ function draw(people,focus,rel){
    trace(edge=>edge.childId===id||edge.parentIds.includes(id))
    if(id===focus)return
    const p=people[card.dataset.i],detail=kinDetail(people,focus,id,state.lang)
-   tip.innerHTML=`<strong>${esc(p.name)} · ${rel(p)}</strong><div>${esc(detail)}</div><div>${p.year?p.year+t('년생 · 연 나이 ','年生まれ · 年末時点 ')+ageLabel(p,state.lang):t('출생연도 미등록','生年未登録')}</div>`
+   tip.innerHTML=`<strong>${esc(p.name)} · ${rel(p)}</strong><div>${esc(detail)}</div><div>${p.year?birthLabel(p)+' · '+ageLabel(p,state.lang)+(p.month?'':t(' (생일 미등록)','（月日未登録）')):t('출생연도 미등록','生年未登録')}</div>`
    tip.hidden=false
    const rect=card.getBoundingClientRect(),view=c.getBoundingClientRect()
    tip.style.left=Math.max(6,Math.min(c.clientWidth-tip.offsetWidth-6,rect.left-view.left+(rect.width-tip.offsetWidth)/2))+'px'
