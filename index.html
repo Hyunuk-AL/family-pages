@@ -526,12 +526,23 @@ function bindHangul(input, isEnabled) {
 
 
 
+const parentGap = 18;
+
+function eligibleParent(parent, childYear, currentYear = new Date().getFullYear()) {
+  return parent.year == null || (childYear ?? currentYear) - parent.year >= parentGap;
+}
+
 const fields = {
   ko: {
     add: '인물 추가', edit: '인물 수정', name: '이름', sex: '성별', year: '출생 연도',
     female: '여성', male: '남성', optional: '선택 입력', select: '선택 안 함',
     relation: '어떤 관계인가요?', anchor: '연결할 인물', parent: '부모',
     child: '자녀', spouse: '배우자', sibling: '형제자매', independent: '별도 인물',
+    parentHint: '부모를 고르면 배우자가 함께 선택됩니다. 다른 부모로 바꾸거나 선택을 해제할 수 있습니다.',
+    ageHint: '출생연도가 있으면 자녀보다 18년 이상 앞선 사람만 표시합니다.',
+    ageUnknown: '자녀의 출생연도가 없으면 올해 기준 18세 이상과 출생연도 미등록자만 표시합니다.',
+    ageError: '선택한 부모와 자녀의 출생연도 차이가 18년 미만입니다. 연도나 부모 선택을 확인해 주세요.',
+    needParent: '자녀를 추가하려면 부모를 한 명 이상 선택하세요.',
     parent1: '부모 1', parent2: '부모 2', sharedName: '공통 부모 이름', sharedSex: '공통 부모 성별',
     sharedHelp: '연결할 인물의 부모가 아직 없습니다. 공통 부모 한 명을 함께 등록해 주세요.',
     siblingHelp: '연결할 인물과 공통으로 둘 부모를 선택하세요.',
@@ -551,6 +562,11 @@ const fields = {
     female: '女性', male: '男性', optional: '任意', select: '未選択',
     relation: 'どのような関係ですか？', anchor: 'つながりを登録する相手', parent: '親',
     child: '子', spouse: '配偶者', sibling: 'きょうだい', independent: '単独で追加',
+    parentHint: '親を選ぶと配偶者も選択されます。変更や解除もできます。',
+    ageHint: '生年が登録されている場合は子より18年以上前に生まれた人だけを表示します。',
+    ageUnknown: '子の生年が未登録の場合、今年18歳以上の人と生年未登録の人を表示します。',
+    ageError: '親子の生年の差が18年未満です。生年または親の選択をご確認ください。',
+    needParent: '子を追加するには親を一人以上選択してください。',
     parent1: '親 1', parent2: '親 2', sharedName: '共通の親の名前', sharedSex: '共通の親の性別',
     sharedHelp: '相手の親が未登録です。共通の親を一人、一緒に登録してください。',
     siblingHelp: '相手との共通の親を選択してください。',
@@ -709,11 +725,15 @@ function edit(people, id, mode, lang, save) {
         </div>
         <label data-shared-parents hidden>${t.siblingHelp}<select name="sharedParents"></select></label>
       </div>
-      <div data-edit hidden>
+      <div data-parents hidden>
         <div class="family-edit-row">
           <label>${t.parent1}<select name="parent1"></select></label>
           <label>${t.parent2}<select name="parent2"></select></label>
         </div>
+        <p>${t.parentHint}</p>
+        <p data-age-hint></p>
+      </div>
+      <div data-edit hidden>
         <label>${t.spouse}<select name="spouse"></select></label>
         <p>${t.spouseHint}</p>
       </div>
@@ -751,29 +771,104 @@ function edit(people, id, mode, lang, save) {
   const getAnchor = () => byId.get(input('anchor').value);
 
   const fillPeople = (select, choices, selected, allowEmpty) => {
+    select.replaceChildren();
     if (allowEmpty) option(select, '', t.select);
     for (const person of choices) option(select, person.id, personLabel(person));
     if (selected !== undefined) select.value = selected ?? '';
   };
 
-  function updateRelationFields() {
+  const parentInputs = [input('parent1'), input('parent2')];
+  const excluded = new Set(editing ? [original.id] : []);
+  // A descendant cannot also be an ancestor, even if their year is unknown.
+  for (const id of excluded) {
+    for (const person of people) if (person.parents.includes(id)) excluded.add(person.id);
+  }
+  const year = () => input('year').valueAsNumber || null;
+  const candidates = () => people.filter(p => !excluded.has(p.id) && eligibleParent(p, year()));
+  const parentIds = editing ? [...original.parents] : [];
+  let suggested = -1;
+  let primary = 0;
+
+  function refreshParents() {
+    const choices = candidates();
+    const valid = new Set(choices.map(p => p.id));
+    if (suggested !== -1) {
+      const partner = byId.get(parentIds[primary])?.spouse;
+      parentIds[suggested] = valid.has(parentIds[primary]) && valid.has(partner) ? partner : '';
+    }
+    parentInputs.forEach((select, index) => {
+      const selected = parentIds[index] || '';
+      const options = choices.filter(p => p.id !== parentIds[1 - index]);
+      // Preserve existing links on name-only edits, never silently drop a parent.
+      if (editing && original.parents.includes(selected) && !valid.has(selected)) {
+        options.push(byId.get(selected));
+      }
+      fillPeople(select, options, selected, true);
+      if (select.selectedIndex === -1) select.value = '';
+    });
+    section('[data-age-hint]').textContent = year() ? t.ageHint : t.ageUnknown;
+  }
+
+  function chooseParent(index, value) {
+    const other = 1 - index;
+    const old = parentIds[index];
+    const pair = old && byId.get(old)?.spouse === parentIds[other];
+    parentIds[index] = value;
+    if (value && (!parentInputs[other].value || suggested === other || (pair && suggested === -1))) {
+      primary = index;
+      suggested = other;
+    } else {
+      // A manual override, including clearing the suggested spouse, wins.
+      suggested = -1;
+    }
+    error.hidden = true;
+    refreshParents();
+  }
+  parentInputs.forEach((select, i) => select.addEventListener('change', () => chooseParent(i, select.value)));
+  input('year').addEventListener('input', () => {
+    if (editing || input('relation').value === 'child') refreshParents();
+    else if (input('relation').value === 'sibling') updateRelationFields(true);
+  });
+
+  function selectedParents() {
+    const ids = parentInputs.map(select => select.value).filter(Boolean);
+    if (parentIds.some(id => id && !ids.includes(id) && editing && original.parents.includes(id))) {
+      throw new Error(t.ageError);
+    }
+    for (const id of ids) {
+      if (editing && original.parents.includes(id) && original.year === year()) continue;
+      if (!eligibleParent(byId.get(id), year())) throw new Error(t.ageError);
+    }
+    if (!editing && !ids.length) throw new Error(t.needParent);
+    return ids;
+  }
+
+  function updateRelationFields(keepChoice = false) {
     const relation = input('relation').value;
     const anchor = getAnchor();
     const sibling = relation === 'sibling' && Boolean(anchor);
     const needsParent = sibling && anchor.parents.length === 0;
     const chooseParents = sibling && anchor.parents.length === 2;
-    section('[data-anchor]').hidden = relation === 'independent';
+    section('[data-anchor]').hidden = relation === 'independent' || relation === 'child';
+    section('[data-parents]').hidden = relation !== 'child';
+    if (relation === 'child') refreshParents();
     section('[data-sibling]').hidden = !needsParent;
     section('[data-shared-parents]').hidden = !chooseParents;
     input('sharedName').required = needsParent;
-    input('sharedParents').replaceChildren();
-    if (chooseParents) {
-      option(input('sharedParents'), 'both', t.both);
-      anchor.parents.forEach((parentId, index) => {
-        option(input('sharedParents'), String(index), personLabel(byId.get(parentId)));
-      });
-    }
+    const shared = input('sharedParents');
+    const previous = keepChoice === true ? shared.value : '';
+    shared.replaceChildren();
     error.hidden = true;
+    if (sibling && !needsParent) {
+      const eligible = anchor.parents.filter(id => eligibleParent(byId.get(id), year()));
+      if (eligible.length === 2) option(shared, 'both', t.both);
+      for (const id of eligible) option(shared, String(anchor.parents.indexOf(id)), personLabel(byId.get(id)));
+      if (previous && [...shared.options].some(o => o.value === previous)) shared.value = previous;
+      if (!eligible.length) {
+        error.hidden = false;
+        error.textContent = t.ageError;
+      }
+    }
   }
 
   if (editing) {
@@ -783,8 +878,8 @@ function edit(people, id, mode, lang, save) {
     input('year').value = original.year ?? '';
     const available = people.filter(person => person.id !== original.id);
     const partners = available.filter(person => person.spouse === null || person.spouse === original.id);
-    fillPeople(input('parent1'), available, original.parents[0], true);
-    fillPeople(input('parent2'), available, original.parents[1], true);
+    section('[data-parents]').hidden = false;
+    refreshParents();
     fillPeople(input('spouse'), partners, original.spouse, true);
   } else {
     section('[data-add]').hidden = people.length === 0;
@@ -796,6 +891,7 @@ function edit(people, id, mode, lang, save) {
     option(input('relation'), 'independent', t.independent);
     input('relation').value = original ? 'child' : 'independent';
     fillPeople(input('anchor'), people, original?.id, false);
+    if (original) chooseParent(0, original.id);
     input('relation').addEventListener('change', updateRelationFields);
     input('anchor').addEventListener('change', updateRelationFields);
     updateRelationFields();
@@ -868,7 +964,7 @@ function edit(people, id, mode, lang, save) {
       if (editing) {
         const formerSpouse = cloned.get(original.spouse);
         if (formerSpouse) formerSpouse.spouse = null;
-        person.parents = [input('parent1').value, input('parent2').value].filter(Boolean);
+        person.parents = selectedParents();
         person.spouse = input('spouse').value || null;
         if (person.spouse) cloned.get(person.spouse).spouse = person.id;
         const index = next.findIndex(item => item.id === original.id);
@@ -879,10 +975,11 @@ function edit(people, id, mode, lang, save) {
         switch (input('relation').value) {
           case 'parent':
             if (anchor.parents.length === 2) throw new Error(t.full);
+            if (!eligibleParent(person, anchor.year)) throw new Error(t.ageError);
             anchor.parents.push(person.id);
             break;
           case 'child':
-            person.parents = [anchor.id];
+            person.parents = selectedParents();
             break;
           case 'spouse':
             if (anchor.spouse !== null) throw new Error(t.married);
@@ -902,6 +999,7 @@ function edit(people, id, mode, lang, save) {
             person.parents = shared === '0' || shared === '1'
               ? [anchor.parents[Number(shared)]]
               : [...anchor.parents];
+            if (person.parents.some(id => !eligibleParent(cloned.get(id), person.year))) throw new Error(t.ageError);
             break;
           }
         }
