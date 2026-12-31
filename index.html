@@ -1479,7 +1479,22 @@ function layoutCost(people,pos){
  return m.crossings*12000+m.overlap*100+m.turns*42+m.length+frame(pos).width*.65
 }
 
-function optimizeComponent(people){
+function optimizeComponent(people,anchor){
+ function scoreAt(pos){
+  let score=layoutCost(people,pos)
+  const centre=pos.get(anchor)
+  if(!centre)return score
+  const {left,width}=frame(pos)
+  score+=Math.abs(left+width/2-centre.x)*1.5
+  // Prefer short connections from the selected card to its immediate family.
+  for(const p of people){
+   if(p.parents.includes(anchor)||p.id===anchor&&p.parents.length){
+    const source=p.parents.reduce((total,id)=>total+pos.get(id).x,0)/p.parents.length
+    score+=Math.abs(source-pos.get(p.id).x)*2
+   }
+  }
+  return score
+ }
  const initial=layout(people)
  if(people.length<3)return initial
  const byId=new Map(people.map(p=>[p.id,p])),rows=new Map(),owner=new Map(),children=new Map()
@@ -1509,7 +1524,7 @@ function optimizeComponent(people){
  for(const block of new Set(owner.values())){
   block.kids=new Set(block.pair.flatMap(q=>children.get(q.id)??[]).map(q=>q.id))
  }
- let best=initial,cost=layoutCost(people,best),pos=new Map(initial)
+ let best=initial,cost=scoreAt(best),pos=new Map(initial)
  const centre=xs=>(Math.min(...xs)+Math.max(...xs))/2
  const x=id=>pos.get(id).x
  function align(y,up,reorder){
@@ -1555,7 +1570,7 @@ function optimizeComponent(people){
  for(let pass=0;pass<(people.length>120?2:6);pass++){
   const up=pass%2===0
   for(const y of up?[...levels].reverse():levels)align(y,up,pass>=2)
-  const score=layoutCost(people,pos)
+  const score=scoreAt(pos)
   if(score<cost){best=new Map(pos);cost=score}
  }
  // A final bottom-up pass centres parents over children in available space.
@@ -1576,25 +1591,46 @@ function optimizeComponent(people){
    for(const q of g.pair)pos.set(q.id,{x:x(q.id)+dx,y})
   }
  }
- return layoutCost(people,pos)<cost?pos:best
+ return scoreAt(pos)<cost?pos:best
 }
 
-function optimizedLayout(people){
+function optimizedLayout(people,anchor=null){
  const neighbors=new Map(people.map(p=>[p.id,new Set()]))
  for(const p of people)for(const id of [...p.parents,p.spouse]){
   if(!id)continue
   neighbors.get(p.id).add(id);neighbors.get(id).add(p.id)
  }
- const result=new Map()
- let start=0
+ const components=[],visited=new Set()
  for(const p of people){
-  if(result.has(p.id))continue
+  if(visited.has(p.id))continue
   const ids=new Set([p.id])
-  for(const id of ids)for(const next of neighbors.get(id))ids.add(next)
-  const positions=optimizeComponent(people.filter(q=>ids.has(q.id)))
-  const bounds=frame(positions)
-  for(const [id,point] of positions)result.set(id,{x:point.x-bounds.left+start,y:point.y})
-  start+=bounds.width+160
+  for(const id of ids){
+   visited.add(id)
+   for(const next of neighbors.get(id))ids.add(next)
+  }
+  const positions=optimizeComponent(people.filter(q=>ids.has(q.id)),anchor)
+  components.push({positions,...frame(positions)})
+ }
+ const result=new Map()
+ const primary=components.find(group=>group.positions.has(anchor))
+ let left=0,right=0
+ function put(group,start){
+  for(const [id,point] of group.positions)result.set(id,{x:point.x-group.left+start,y:point.y})
+ }
+ if(primary){
+  left=primary.left-primary.positions.get(anchor).x
+  right=left+primary.width
+  put(primary,left)
+ }
+ for(const group of components){
+  if(group===primary)continue
+  if(primary&&-left<right){
+   left-=160+group.width
+   put(group,left)
+  }else{
+   if(result.size)right+=160
+   put(group,right);right+=group.width
+  }
  }
  return result
 }
@@ -1808,7 +1844,7 @@ function upgradePositions(people,raw,version){
 }
 state.positions=upgradePositions(state.people,state.positions,state.layoutVersion)
 state.layoutVersion=2
-const syncData=({title,people,positions:raw,bends,layoutVersion,arranged})=>({title,layoutVersion:2,arranged:arranged===true,bends:cleanBends(people,bends),positions:upgradePositions(people,raw,layoutVersion),people:people.map(({id,name,sex,year,parents,spouse})=>({id,name,sex,year,parents,spouse}))})
+const syncData=({title,people,positions:raw,bends,layoutVersion,arranged,arrangeAnchor})=>({title,layoutVersion:2,arrangeAnchor:people.some(p=>p.id===arrangeAnchor)?arrangeAnchor:null,arranged:arranged===true,bends:cleanBends(people,bends),positions:upgradePositions(people,raw,layoutVersion),people:people.map(({id,name,sex,year,parents,spouse})=>({id,name,sex,year,parents,spouse}))})
 const drive=attachDrive({
  t,local:()=>syncData(state),
  isExample:()=>!state.title&&JSON.stringify(state.people)===JSON.stringify(demo()),
@@ -1819,7 +1855,7 @@ const drive=attachDrive({
  },
  apply(data){
   localStorage.setItem(key+'-before-sync',JSON.stringify(state))
-  state.arranged=data.arranged;state.bends=data.bends;state.positions=data.positions;state.title=data.title;save(data.people,state.focus)
+  state.arrangeAnchor=data.arrangeAnchor;state.arranged=data.arranged;state.bends=data.bends;state.positions=data.positions;state.title=data.title;save(data.people,state.focus)
  }
 })
 function persist(){
@@ -1834,7 +1870,27 @@ function save(people=state.people,focus=state.focus){
  state.positions=positions(people,state.positions)
  persist();render()
 }
-function editor(id,mode){edit(state.people,id,mode,state.lang,save)}
+function resetLayout(anchor=null){
+ state.arranged=true
+ state.arrangeAnchor=anchor
+ state.positions={}
+ state.bends={}
+}
+function editor(id,mode){
+ edit(state.people,id,mode,state.lang,(next,nextFocus)=>{
+  const changed=next.length!==state.people.length
+  if(changed){
+   if(next.length<state.people.length){
+    const old=state.people.find(p=>p.id===id)
+    const choices=[state.focus,old?.spouse,...(old?.parents??[]),nextFocus]
+    nextFocus=choices.find(value=>next.some(p=>p.id===value))??''
+   }
+   resetLayout()
+  }
+  save(next,nextFocus)
+  if(changed&&$('canvas'))fit()
+ })
+}
 function render(){
  const {people,focus,lang}=state
  document.documentElement.lang=lang;document.title=title()
@@ -1884,8 +1940,11 @@ window.addEventListener('keyup',e=>{if(e.code==='Space')releasePan()})
 window.addEventListener('blur',releasePan)
 
 function draw(people,focus,rel){
- if(state.arranged&&!arrangedCache.has(people))arrangedCache.set(people,optimizedLayout(people))
- const auto=state.arranged?arrangedCache.get(people):layout(people),pos=new Map(auto)
+ const anchor=state.arranged?state.arrangeAnchor:null
+ if(state.arranged&&(!arrangedCache.has(people)||arrangedCache.get(people).anchor!==anchor)){
+  arrangedCache.set(people,{anchor,points:optimizedLayout(people,anchor)})
+ }
+ const auto=state.arranged?arrangedCache.get(people).points:layout(people),pos=new Map(auto)
  state.positions=positions(people,state.positions)
  for(const [id,d] of Object.entries(state.positions)){
   const a=auto.get(id)
@@ -1922,12 +1981,20 @@ function draw(people,focus,rel){
  const c=$('canvas'),tree=$('tree')
  let z,x,y,drag
  function paint(){tree.style.transform=`translate(${x}px,${y}px) scale(${z})`;$('zoom').textContent=Math.round(z*100)+'%'}
- fit=(printing=false,initial=false)=>{
+ fit=(printing=false,initial=false,centerId=initial?anchor:null)=>{
  const bounds=new Map(pos)
  for(const edge of edges)if(edge.control)for(const point of edge.control)bounds.set(point,point)
  const {left,top,width,height}=frame(bounds)
  const w=printing?960:c.clientWidth,h=printing?540:c.clientHeight-49
  z=Math.min((w-44)/width,(h-26)/height,printing?1.25:1)
+ const center=!printing&&pos.get(centerId)
+ if(center){
+  const reachX=Math.max(center.x-left,left+width-center.x)
+  const reachY=Math.max(center.y-top,top+height-center.y)
+  z=Math.min(1,(w/2-18)/reachX,(c.clientHeight/2-66)/reachY)
+  x=w/2-center.x*z;y=c.clientHeight/2-center.y*z
+  paint();return
+ }
  if(initial&&z<.68)z=.68
  x=(w-width*z)/2-left*z;y=(h-height*z)/2-top*z
  if(initial&&width*z>w)x=w/2-pos.get(focus).x*z
@@ -1936,21 +2003,21 @@ function draw(people,focus,rel){
  }
  function zoom(by){const scale=Math.min(2.5,Math.max(.03,z*by))/z;x=c.clientWidth/2+(x-c.clientWidth/2)*scale;y=c.clientHeight/2+(y-c.clientHeight/2)*scale;z*=scale;paint()}
  on('fit',()=>fit());on('plus',()=>zoom(1.15));on('minus',()=>zoom(1/1.15))
- const arrangeTitle=t('가족 그룹과 연결선 자동 정렬','家族と接続線を自動整列')
+ const arrangeTitle=t('선택한 인물을 중심으로 가족과 연결선 정렬','選択した人物を中心に家族と接続線を整列')
  $('add').insertAdjacentHTML('beforebegin',btn('arrange',arrangeTitle,icon('arrange')+t('정렬','整列')))
  $('undoArrange').hidden=!beforeArrange
  on('arrange',()=>{
-  if(!state.arranged||Object.keys(state.positions).length||Object.keys(state.bends).length){
-   beforeArrange={positions:state.positions,bends:state.bends,arranged:!!state.arranged}
+  const target=selected.size&&!selected.has(focus)?[...selected].at(-1):focus
+  if(!state.arranged||anchor!==target||Object.keys(state.positions).length||Object.keys(state.bends).length){
+   beforeArrange={positions:state.positions,bends:state.bends,arranged:!!state.arranged,arrangeAnchor:anchor}
   }
-  state.arranged=true;state.positions={};state.bends={}
+  resetLayout(target)
   save()
-  fit()
  })
  on('undoArrange',()=>{
   if(!beforeArrange)return
   Object.assign(state,beforeArrange);beforeArrange=null
-  save();fit()
+  save()
  })
  const cards=new Map(people.map((p,i)=>[p.id,tree.querySelector(`[data-i="${i}"]`)]))
  const box=document.createElement('div'),tip=$('kinTip')
@@ -2128,10 +2195,10 @@ function rename(){
  d.returnValue='';d.onclose=()=>{if(d.returnValue==='ok'){state.title=input.value.trim();save()}}
  d.showModal();input.select()
 }
-function replace(people,focus,title='',raw={},bends={},version,arranged=false){
+function replace(people,focus,title='',raw={},bends={},version,arranged=false,anchor=null){
  if(state.people.length&&!confirm(t('현재 족보를 교체합니다. 저장하지 않은 내용은 사라집니다. 계속할까요?','現在の家系図を置き換えます。未保存の内容は失われます。続けますか？')))return
  if(!drive.reset())return alert(t('동기화가 끝난 후 다시 시도하세요.','同期後にもう一度お試しください。'))
- state.arranged=arranged===true;state.bends=cleanBends(people,bends);state.positions=upgradePositions(people,raw,version);state.title=title;save(people,focus)
+ state.arrangeAnchor=people.some(p=>p.id===anchor)?anchor:null;state.arranged=arranged===true;state.bends=cleanBends(people,bends);state.positions=upgradePositions(people,raw,version);state.title=title;save(people,focus)
 }
 function download(data,filename=title()){
  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));a.download=filename+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),10000)
@@ -2139,7 +2206,7 @@ function download(data,filename=title()){
 $('file').onchange=async e=>{
  const file=e.target.files[0];if(!file)return
  e.target.value=''
- try{const obj=JSON.parse(await file.text());validate(obj.people,state.lang);replace(obj.people,obj.focus,typeof obj.title==='string'?obj.title.slice(0,50):'',obj.positions,obj.bends,obj.layoutVersion,obj.arranged)}
+ try{const obj=JSON.parse(await file.text());validate(obj.people,state.lang);replace(obj.people,obj.focus,typeof obj.title==='string'?obj.title.slice(0,50):'',obj.positions,obj.bends,obj.layoutVersion,obj.arranged,obj.arrangeAnchor)}
  catch(err){alert(t('JSON 불러오기 실패','読み込み失敗')+' — '+err.message)}
 }
 render()
