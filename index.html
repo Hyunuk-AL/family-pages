@@ -94,7 +94,7 @@ rt{font-size:10px;font-weight:500}
 #drive:is([data-state=error],[data-state=conflict],[data-state=expired]){border-color:#f48950;color:#b54416}
 @media(max-width:480px){#nav i{display:none}#nav #json svg:first-child{display:none}#nav .brand{font-size:15px}#nav .brand svg{width:27px}#nav button{padding:0 5px}}
 #tree>svg{overflow:visible;pointer-events:none}
-#canvas{user-select:none;-webkit-user-select:none}
+#canvas{-webkit-touch-callout:none;user-select:none;-webkit-user-select:none}
 .person{cursor:grab;touch-action:none}
 .person.moving{z-index:2;cursor:grabbing;box-shadow:0 7px 22px #1288ec42;outline:2px solid #56b5fa}
 #arrange{margin-left:auto;height:44px;color:#0874c9;background:#eff8ff;border-color:#cfe7fb;font-size:15px}
@@ -2337,14 +2337,27 @@ function draw(people,focus,rel,view){
   const rect=c.getBoundingClientRect()
   zoom(by,e.clientX-rect.left,e.clientY-rect.top)
  }
- let pinch=null
+ // Carry fractional movement across events, independent of the event rate.
+ let pinch=null,remainder=0,lastWheel=-Infinity
+ function stepZoom(e,delta){
+  remainder+=delta
+  const steps=Math.trunc((remainder+Math.sign(remainder)*1e-8)/2)
+  if(!steps)return
+  remainder-=steps*2
+  zoomAt(e,1+steps*.02/z)
+  if(z===.03||z===2.5)remainder=0
+ }
  c.addEventListener('wheel',e=>{
   e.preventDefault()
   if(drag||touchView||pinch!==null)return
   hideTip()
   const unit=e.deltaMode===1?16:e.deltaMode===2?c.clientHeight:1
   // Chromium and Firefox expose trackpad pinch as Ctrl+wheel.
-  if(e.ctrlKey)return zoomAt(e,Math.exp(-e.deltaY*unit*.01))
+  if(e.ctrlKey){
+   if(e.timeStamp-lastWheel>250)remainder=0
+   lastWheel=e.timeStamp
+   return stepZoom(e,-e.deltaY*unit)
+  }
   x-=e.deltaX*unit
   y-=e.deltaY*unit
   paint()
@@ -2354,11 +2367,15 @@ function draw(people,focus,rel,view){
   e.preventDefault()
   if(drag||touches.size)return
   hideTip()
-  pinch=z
+  remainder=0
+  pinch=1
  },{passive:false})
  c.addEventListener('gesturechange',e=>{
   e.preventDefault()
-  if(pinch!==null&&!touches.size&&!drag&&e.scale>0)zoomAt(e,pinch*e.scale/z)
+  if(pinch!==null&&!touches.size&&!drag&&e.scale>0){
+   stepZoom(e,100*(e.scale-pinch))
+   pinch=e.scale
+  }
  },{passive:false})
  c.addEventListener('gestureend',e=>{
   e.preventDefault()
@@ -2400,7 +2417,13 @@ function draw(people,focus,rel,view){
  }
  changeMode(panMode)
  on('areaMode',()=>changeMode(false));on('panMode',()=>changeMode(true));on('deselect',()=>select([]))
+ let blockTouchClick=false
  c.addEventListener('click',e=>{
+  if(blockTouchClick&&e.detail){
+   e.preventDefault()
+   e.stopPropagation()
+   return
+  }
   const card=e.target.closest('.person')
   if(!card)return
   const id=people[card.dataset.i].id
@@ -2551,11 +2574,23 @@ function draw(people,focus,rel,view){
    if(c.isConnected)paint()
   })
  }
+ c.addEventListener('contextmenu',e=>{
+  if(touches.size||e.pointerType==='touch')e.preventDefault()
+ })
+ function beginMove(){
+  if(touches.has(drag.pointer))blockTouchClick=true
+  drag.moving=true
+  if(drag.card&&!selected.has(drag.ids[0]))select([])
+  c.setPointerCapture(drag.pointer)
+  for(const id of drag.ids)cards.get(id).classList.add('moving')
+ }
  c.onpointerdown=e=>{
+  blockTouchClick=false
   if(e.pointerType==='touch'){
    touches.set(e.pointerId,e)
    if(touches.size>=2){
     e.preventDefault()
+    blockTouchClick=true
     startTouchView()
     return
    }
@@ -2570,6 +2605,13 @@ function draw(people,focus,rel,view){
    (groupMode||e.shiftKey)?familyGroup(people,id):[id]
   const area=!card&&!edge&&!pan&&!panMode
   drag={pointer:e.pointerId,card,ids,edge,area,prior:selected,add:e.ctrlKey||e.metaKey,old:edge&&state.bends[edge.key],start:new Map(pos),a:e.clientX,b:e.clientY,x,y}
+  if(e.pointerType==='touch'&&(card||edge)){
+   const pending=drag
+   pending.hold=setTimeout(()=>{
+    if(drag!==pending||!c.isConnected||!touches.has(pending.pointer))return
+    beginMove()
+   },400)
+  }
  }
  function marquee(e){
   const rect=c.getBoundingClientRect()
@@ -2595,12 +2637,16 @@ function draw(people,focus,rel,view){
   if(!drag||e.pointerId!==drag.pointer)return
   const dx=e.clientX-drag.a,dy=e.clientY-drag.b
   if(!drag.moving){
-   if(Math.hypot(dx,dy)<5)return
-   drag.moving=true
-   if(drag.card&&!selected.has(drag.ids[0]))select([])
-   c.setPointerCapture(e.pointerId)
-   for(const id of drag.ids)cards.get(id).classList.add('moving')
+   if(Math.hypot(dx,dy)<(drag.hold?8:5))return
+   if(drag.hold){
+    clearTimeout(drag.hold)
+    drag.card=null
+    drag.edge=null
+    drag.ids=[]
+   }
+   beginMove()
   }
+  drag.changed=true
   if(drag.area)marquee(e)
   else if(drag.card)moveCards(placeGroup(drag.start,drag.ids,dx/z,dy/z,z,!e.altKey))
   else if(drag.edge){
@@ -2614,6 +2660,7 @@ function draw(people,focus,rel,view){
  }
  function finish(e){
   if(!drag||drag.pointer!==e.pointerId)return
+  clearTimeout(drag.hold)
   if(!drag.moving&&!drag.card&&!drag.edge&&!drag.add)select([])
   if(drag.area){
    box.hidden=true
@@ -2623,6 +2670,7 @@ function draw(people,focus,rel,view){
   if(drag.moving&&(drag.card||drag.edge)){
    guides.replaceChildren()
    for(const id of drag.ids)cards.get(id).classList.remove('moving')
+   if(!drag.changed){drag=null;return}
    if(e.type!=='pointerup'){
     if(drag.card)moveCards({dx:0,dy:0})
     else if(drag.old)state.bends[drag.edge.key]=drag.old
