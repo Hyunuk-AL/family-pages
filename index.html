@@ -374,10 +374,18 @@ function resolveRelationship(people, fromId, toId) {
   return { start, path: findPath(start, target, byId, childrenById) };
 }
 
+function bloodDegree(path) {
+  return /^u*d*$/.test(path.map(step => step.kind).join('')) ? path.length : 0;
+}
+
 /** Resolve a relative's title from the selected person's perspective. */
-function kin(people, fromId, toId, lang = 'ko') {
+function kin(people, fromId, toId, lang = 'ko', showDegree = false) {
   const { start, path } = resolveRelationship(people, fromId, toId);
-  return path ? pathTitle(start, path, lang) : local(lang, '관계 없음', 'つながりなし');
+  if (!path) return local(lang, '관계 없음', 'つながりなし');
+  const title = pathTitle(start, path, lang);
+  const degree = showDegree && bloodDegree(path);
+  if (!degree || degree < 5) return title;
+  return local(lang, degree + '촌', degree + '親等') + ' · ' + title;
 }
 
 /** Describe the recorded relationships behind a title. */
@@ -414,11 +422,7 @@ function kinDetail(people, fromId, toId, lang = 'ko') {
     index++;
   }
   const explanation = parts.join(local(lang, '의 ', 'の'));
-  const route = path.map(({ kind }) => kind).join('');
-
-  // A blood relationship ascends to a common ancestor and descends to the relative.
-  // Direct relationships can have a zero-length ascent or descent.
-  if (!/^u*d*$/.test(route)) return explanation;
+  if (!bloodDegree(path)) return explanation;
   return explanation + local(lang, ` · ${path.length}촌`, ` · ${path.length}親等`);
 }
 
@@ -2043,6 +2047,7 @@ function familyGroup(people, id) {
 }
 
 const readings = {
+  親等:'しんとう',
   父:'ちち', 母:'はは', 親:'おや', 息子:'むすこ', 娘:'むすめ', 子:'こ',
   夫:'おっと', 妻:'つま', 配偶者:'はいぐうしゃ', 自分:'じぶん',
   兄:'あに', 弟:'おとうと', 姉:'あね', 妹:'いもうと', 兄弟:'きょうだい', 姉妹:'しまい',
@@ -2252,7 +2257,7 @@ function draw(people,focus,rel){
  group.setAttribute('aria-pressed',groupMode)
  group.onclick=()=>{groupMode=!groupMode;group.setAttribute('aria-pressed',groupMode)}
  $('view').innerHTML=`<div id="canvas"><div id="tree"><svg width="${width}" height="${height}">${svg}</svg>${people.map((p,i)=>{
- const {x,y}=pos.get(p.id),current=p.id===focus,r=rel(p)
+ const {x,y}=pos.get(p.id),current=p.id===focus,r=esc(kin(people,focus,p.id,state.lang,true))
  return `<button class="pick person ${current?'current':''}" data-i="${i}" style="left:${x-81}px;top:${y-38}px" aria-label="${esc(p.name)} · ${ageLabel(p,state.lang)} · ${r}"><span class="portrait">${face(p)}<b class="age">${ageLabel(p,state.lang)}</b></span><span><strong>${esc(p.name)}</strong><small>${annotate(r)}</small></span>${current?'<b class="tick">'+icon('check',16)+'</b>':''}</button>`
  }).join('')}</div></div>
  <div id="selectionBar" hidden><strong id="selectionCount" aria-live="polite"></strong><button id="deselect" class="plain">${t('선택 해제','選択解除')} ×</button></div>
