@@ -134,7 +134,7 @@ rt{font-size:10px;font-weight:500}
 @media screen{
 #tree.tracing .relation:not(.traced) path:first-child{opacity:.32}
 #tree.tracing .relation.traced path:first-child{stroke-width:3.4}
-#tree .person.traced:not(.chosen){outline:2px solid var(--trace);outline-offset:2px}
+#tree .person.traced:not(.chosen){outline:2px solid var(--trace,#0076df);outline-offset:2px}
 
 }
 #selectionBar:not([hidden])~.legend{display:none}
@@ -154,6 +154,9 @@ rt{font-size:10px;font-weight:500}
 .current .age{background:#ffffff30;color:white}
 .person .tick{top:9px;left:12px;right:auto;border-radius:50%;background:white;color:#087feb;line-height:14px}
 .person .tick svg{height:14px;width:14px}
+.route-light{pointer-events:none;stroke:#0076df;stroke-width:4;vector-effect:non-scaling-stroke;filter:drop-shadow(0 0 2px white)}
+#tree.tracing [data-couple]{opacity:.35}
+@media print{.route-light{display:none}}
 </style></head>
 <body><header><div class="wrap" id="nav"></div></header>
 <main class="wrap"><section id="heading"></section>
@@ -1301,6 +1304,7 @@ function birthLabel({year,month,day}){
 }
 
 function familyLayout(rows,people){
+ const rowHeight=184
  const pos=new Map(),groups=new Map(),children=new Map()
  const order=new Map(people.map((p,i)=>[p.id,i]))
  for(const row of rows)for(const g of row){
@@ -1354,7 +1358,7 @@ function familyLayout(rows,people){
    const kids=g.pair.flatMap(p=>children.get(p.id)??[])
    g.target=mean(kids.map(c=>pos.get(c.id)?.x).filter(Number.isFinite),0)
   }
-  sortRow(row);pack(row,i*136+38)
+  sortRow(row);pack(row,i*rowHeight+38)
  }
  for(const [i,row] of rows.entries()){
   const parentX=p=>mean(p.parents.map(id=>pos.get(id)?.x).filter(Number.isFinite),null)
@@ -1365,7 +1369,7 @@ function familyLayout(rows,people){
    }
    g.target=mean(g.pair.map(parentX).filter(Number.isFinite),g.x)
   }
-  sortRow(row);pack(row,i*136+38)
+  sortRow(row);pack(row,i*rowHeight+38)
  }
  return pos
 }
@@ -1576,7 +1580,7 @@ function familyLanes(people,pos,branches,pairKey){
    ;(tracks[slot]??=[]).push(g)
   }
   for(const [i,track] of tracks.entries())for(const g of track){
-   const step=Math.min(16,(g.endY-top-92)/Math.max(1,tracks.length-1))
+   const step=Math.min(24,(g.endY-top-116)/Math.max(1,tracks.length-1))
    g.y=(top+g.endY)/2+(i-(tracks.length-1)/2)*step
    g.trackCount=tracks.length
    lanes.set(g.key,g)
@@ -1585,7 +1589,30 @@ function familyLanes(people,pos,branches,pairKey){
  return lanes
 }
 
-function links(people,pos,bends={},edges=[],metrics=null){
+// Trace each parent's ancestors and their descendants, stopping before
+// the two sides merge. A shared ancestor belongs to neither palette.
+function familySides(people,focus){
+ const byId=new Map(people.map(p=>[p.id,p]))
+ const sides=new Map()
+ const children=new Map()
+ for(const p of people)for(const id of p.parents){
+  if(!children.has(id))children.set(id,[])
+  children.get(id).push(p.id)
+ }
+ const parents=byId.get(focus)?.parents??[]
+ for(const root of parents){
+  const sex=byId.get(root).sex
+  if(sex!=='M'&&sex!=='F')continue
+  const branch=new Set([root])
+  for(const id of branch)for(const parent of byId.get(id).parents)branch.add(parent)
+  for(const id of branch)for(const child of children.get(id)??[]){
+   if(child!==focus&&!(parents.length===2&&parents.every(parent=>byId.get(child).parents.includes(parent))))branch.add(child)
+  }
+  for(const id of branch)sides.set(id,sides.has(id)?null:sex)
+ }
+ return sides
+}
+function links(people,pos,bends={},edges=[],metrics=null,sides=null){
  edges.length=0
  const lookup=new Map(people.map(p=>[p.id,p]))
  const relations=[],couples=[],used=[],routes=[],marriages=[],colors=new Map(),branches=new Map()
@@ -1604,7 +1631,7 @@ function links(people,pos,bends={},edges=[],metrics=null){
   used.push(...runs)
   marriages.push({family:id,runs})
   const {x,y}=point
-  couples.push(`<path d="${pathData(points)}" fill="none" stroke="#e98ba3" stroke-width="2" stroke-linejoin="round"/><circle cx="${x}" cy="${y}" r="11" fill="#fff1f4"/><path transform="translate(${x-6},${y-5})" fill="#d64d75" d="M6 2C1 -4 -5 4 6 10C17 4 11 -4 6 2"/>`)
+  couples.push(`<path data-couple="${people.indexOf(p)}" d="${pathData(points)}" fill="none" stroke="#e98ba3" stroke-width="2" stroke-linejoin="round"/><circle cx="${x}" cy="${y}" r="11" fill="#fff1f4"/><path transform="translate(${x-6},${y-5})" fill="#d64d75" d="M6 2C1 -4 -5 4 6 10C17 4 11 -4 6 2"/>`)
  }
  const lanes=familyLanes(people,pos,branches,pairKey)
  // Nearby children of the same parents share the first horizontal lane.
@@ -1622,7 +1649,11 @@ function links(people,pos,bends={},edges=[],metrics=null){
   const sources=shared?[p.parents]:p.parents.map(id=>[id])
   for(const parentIds of sources){
    const family=pairKey(parentIds)
-   if(!colors.has(family))colors.set(family,relationColors[colors.size%relationColors.length])
+   if(!colors.has(family)){
+    const side=sides?.get(p.id)
+    const palette=side==='M'?['#1476c5','#3155af','#098eab']:side==='F'?['#9049b7','#ba438c','#7351ce']:sides?['#168573','#b66c1e','#547d27','#64748b']:relationColors
+    colors.set(family,palette[colors.size%palette.length])
+   }
    const a=branches.get(family)??pos.get(parentIds[0])
    // Two separate parents must not enter the child over the same last segment.
    const b=childPort(p,parentIds,pos)
@@ -1914,7 +1945,7 @@ function optimizedLayout(people,anchor=null){
  const shifts=new Map()
  for(const y of [...new Set([...result.values()].map(p=>p.y))].sort((a,b)=>a-b)){
   shifts.set(y,extra)
-  extra+=Math.max(0,16*((metrics.bands.get(y)??1)-1)-24)
+  extra+=24*((metrics.bands.get(y)??1)-1)
  }
  for(const point of result.values())point.y+=shifts.get(point.y)
  return result
@@ -2071,6 +2102,7 @@ function annotate(label){
 
 
 
+
 const $=id=>document.getElementById(id)
 const esc=v=>String(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const paths={
@@ -2150,11 +2182,13 @@ function persist(){
 }
 let beforeArrange=null
 const arrangedCache=new WeakMap()
+let readView=()=>null
 function save(people=state.people,focus=state.focus){
+ const view=people===state.people&&focus!==state.focus&&$('canvas')?readView():null
  if(people!==state.people)beforeArrange=null
  state.people=people;state.focus=people.some(p=>p.id===focus)?focus:people[0]?.id||''
  state.positions=positions(people,state.positions)
- persist();render()
+ persist();render(view)
 }
 function resetLayout(anchor=null){
  state.arranged=true
@@ -2177,7 +2211,7 @@ function editor(id,mode){
   if(changed&&$('canvas'))fit()
  })
 }
-function render(){
+function render(view){
  const {people,focus,lang}=state
  document.documentElement.lang=lang;document.title=title()
  const pr=t('인쇄 / PDF','印刷 / PDF'),add=t('가족 추가','家族を追加'),ed=t('정보 수정','情報を編集'),ref=t('기준 인물','基準の人'),tree=t('가계도','家系図'),ls=t('목록','一覧')
@@ -2211,7 +2245,7 @@ function render(){
  if(list){
  $('view').innerHTML=`<div class="scroll"><table><thead><tr>${[t('이름','名前'),t('호칭','呼び方'),t('관계 풀이','続柄の説明'),t('생년월일 · 만 나이','生年月日・満年齢'),t('부모','親'),t('배우자','配偶者')].map(v=>'<th>'+v+'</th>').join('')}<th class="edit"></th></tr></thead><tbody>${people.map((p,i)=>`<tr class="${p.id===focus?'selected':''}"><td><button class="plain pick" data-i="${i}">${face(p)}${esc(p.name)}</button></td><td>${annotate(rel(p))}</td><td class="explain">${esc(kinDetail(people,focus,p.id,lang))}</td><td>${p.year?birthLabel(p)+' · '+ageLabel(p,lang):'–'}</td><td>${p.parents.map(name).join(', ')||'–'}</td><td>${name(p.spouse)}</td><td class="edit">${btn('e'+i,ed,icon('edit'),'plain')}</td></tr>`).join('')}</tbody></table></div>`
  people.forEach((p,i)=>on('e'+i,()=>editor(p.id,'edit')))
- }else draw(people,focus,rel)
+ }else draw(people,focus,rel,view)
  function name(id){return esc(people.find(p=>p.id===id)?.name||'–')}
  document.querySelectorAll('.pick').forEach(el=>el.onclick=()=>{const id=people[el.dataset.i].id;if(id===focus)editor(id,'edit');else save(people,id)})
 }
@@ -2225,7 +2259,7 @@ function releasePan(){spaceHeld=false;$('canvas')?.classList.toggle('pan',panMod
 window.addEventListener('keyup',e=>{if(e.code==='Space')releasePan()})
 window.addEventListener('blur',releasePan)
 
-function draw(people,focus,rel){
+function draw(people,focus,rel,view){
  const anchor=state.arranged?state.arrangeAnchor:null
  if(state.arranged&&(!arrangedCache.has(people)||arrangedCache.get(people).anchor!==anchor)){
   arrangedCache.set(people,{anchor,points:optimizedLayout(people,anchor)})
@@ -2247,8 +2281,8 @@ function draw(people,focus,rel){
   }
  }
  state.bends=cleanBends(people,state.bends)
- const edges=[]
- const {width,height}=frame(pos),svg=links(people,pos,state.bends,edges)
+ const edges=[],sides=familySides(people,focus)
+ const {width,height}=frame(pos),svg=links(people,pos,state.bends,edges,null,sides)
  const modeTitle=t('배우자와 자손 함께 이동 (Shift)','配偶者と子孫も移動 (Shift)')
  $('toolbar').querySelector('.tabs').insertAdjacentHTML('beforebegin',btn('groupMode',modeTitle,icon('group')+'<span>'+t('가족 함께 이동','家族ごと移動')+'</span>','plain'))
  const group=$('groupMode')
@@ -2262,7 +2296,7 @@ function draw(people,focus,rel){
  }).join('')}</div></div>
  <div id="selectionBar" hidden><strong id="selectionCount" aria-live="polite"></strong><button id="deselect" class="plain">${t('선택 해제','選択解除')} ×</button></div>
  <div id="kinTip" hidden></div>
- <div class="legend"><svg width="24" height="13"><path d="M1 2h22" stroke="${relationColors[0]}" stroke-width="2"/><path d="M1 6h22" stroke="${relationColors[1]}" stroke-width="2"/><path d="M1 10h22" stroke="${relationColors[2]}" stroke-width="2"/></svg>${t('부모별로 다른 색','親ごとの色')}<i></i><span style="color:#f37992">♥</span>${t('배우자','配偶者')}</div>
+ <div class="legend"><span style="color:#1476c5">━ ${t('부계','父方')}</span><span style="color:#9049b7">━ ${t('모계','母方')}</span><i></i><span style="color:#f37992">♥</span>${t('배우자','配偶者')}</div>
  <div class="tools">${btn('undoArrange',t('정렬 전으로 되돌리기','整列前に戻す'),icon('undo',16)+t('되돌리기','元に戻す'),'plain')}${btn('minus',t('축소','縮小'),icon('minus'),'plain')}<span id="zoom"></span>${btn('plus',t('확대','拡大'),icon('plus'),'plain')}<i></i>${btn('fit',t('화면에 맞추기','全体表示'),icon('fit'),'plain')}</div>`
  const c=$('canvas'),tree=$('tree')
  let z,x,y,drag
@@ -2339,8 +2373,9 @@ function draw(people,focus,rel){
  },true)
  function hideTip(){
   tip.hidden=true
+  tree.querySelectorAll('.route-light').forEach(el=>el.remove())
   tree.classList.remove('tracing')
-  tree.querySelectorAll('.traced').forEach(el=>el.classList.remove('traced'))
+  tree.querySelectorAll('.traced').forEach(el=>{el.classList.remove('traced');el.style.removeProperty('--trace')})
  }
  function trace(match){
   tree.querySelectorAll('.relation').forEach(el=>{
@@ -2359,18 +2394,69 @@ function draw(people,focus,rel){
   }
  })
  tree.firstElementChild.addEventListener('pointerout',hideTip)
+ function highlightPath(id){
+  hideTip()
+  const {path}=resolveRelationship(people,focus,id)
+  if(!path?.length)return
+  const svg=tree.firstElementChild
+  const couples=new Map()
+  for(const line of svg.querySelectorAll('[data-couple]')){
+   const person=people[line.dataset.couple]
+   couples.set(person.id,{line,first:true})
+   couples.set(person.spouse,{line,first:false})
+  }
+  function light(line,half){
+   const copy=line.cloneNode(false)
+   copy.removeAttribute('mask')
+   copy.removeAttribute('data-couple')
+   copy.setAttribute('class','route-light')
+   if(half!==undefined){
+    copy.style.vectorEffect='none'
+    copy.style.strokeWidth=4/z
+    const length=line.getTotalLength()/2
+    copy.setAttribute('stroke-dasharray',half?`${length} ${length*2}`:`0 ${length} ${length*2}`)
+   }
+   svg.append(copy)
+  }
+  function mark(person){
+   const card=cards.get(person)
+   card.classList.add('traced')
+  }
+  mark(focus)
+  for(const {previous,person,kind} of path){
+   mark(person.id)
+   if(kind==='s'){
+    light(couples.get(previous).line)
+    continue
+   }
+   const parent=kind==='u'?person.id:previous,child=kind==='u'?previous:person.id
+   const index=edges.findIndex(e=>e.childId===child&&e.parentIds.includes(parent))
+   if(index<0)continue
+   const group=svg.querySelector(`[data-edge="${index}"]`)
+   group.classList.add('traced')
+   light(group.firstElementChild)
+   if(edges[index].parentIds.length===2){
+    const {line,first}=couples.get(parent)
+    light(line,first)
+   }
+  }
+  tree.classList.add('tracing')
+ }
  for(const [id,card] of cards){
   function explain(){
    if(drag||selected.size)return
-   trace(edge=>edge.childId===id||edge.parentIds.includes(id))
+   highlightPath(id)
    if(id===focus)return
    const p=people[card.dataset.i],detail=kinDetail(people,focus,id,state.lang)
    tip.innerHTML=`<strong>${esc(p.name)} · ${rel(p)}</strong><div>${esc(detail)}</div><div>${p.year?birthLabel(p)+' · '+ageLabel(p,state.lang)+(p.month?'':t(' (생일 미등록)','（月日未登録）')):t('출생연도 미등록','生年未登録')}</div>`
    tip.hidden=false
    const rect=card.getBoundingClientRect(),view=c.getBoundingClientRect()
-   tip.style.left=Math.max(6,Math.min(c.clientWidth-tip.offsetWidth-6,rect.left-view.left+(rect.width-tip.offsetWidth)/2))+'px'
+   // Keep the incoming line visible when there is space beside the card.
+   const right=rect.right-view.left+12,left=rect.left-view.left-tip.offsetWidth-12
+   const beside=right+tip.offsetWidth<c.clientWidth-6?right:left
    const above=rect.top-view.top-tip.offsetHeight-8
-   tip.style.top=(above<6?rect.bottom-view.top+8:above)+'px'
+   tip.style.left=(beside>=6?beside:Math.max(6,Math.min(c.clientWidth-tip.offsetWidth-6,rect.left-view.left)))+'px'
+   tip.style.top=(beside>=6?Math.max(6,Math.min(c.clientHeight-tip.offsetHeight-6,rect.top-view.top)):above<6?rect.bottom-view.top+8:above)+'px'
   }
   card.onpointerenter=e=>{if(e.pointerType==='mouse')explain()}
   card.onfocus=()=>{if(card.matches(':focus-visible'))explain()}
@@ -2379,7 +2465,7 @@ function draw(people,focus,rel){
  const guides=document.createElement('div')
  guides.id='guides';c.append(guides)
  function redraw(){
-  tree.firstElementChild.innerHTML=links(people,pos,state.bends,edges)
+  tree.firstElementChild.innerHTML=links(people,pos,state.bends,edges,null,sides)
  }
  function moveCards(delta){
   for(const id of drag.ids){
@@ -2468,7 +2554,9 @@ function draw(people,focus,rel){
   if(drag)finish({pointerId:drag.pointer,type:'pointercancel'})
   else select([])
  }
- fit(false,true)
+ readView=()=>({x,y,z})
+ if(view){({x,y,z}=view);paint()}
+ else fit(false,true)
 }
 window.onresize=()=>{if($('canvas'))fit(matchMedia('print').matches,!matchMedia('print').matches)}
 window.onbeforeprint=()=>{if($('canvas'))fit(true)}
