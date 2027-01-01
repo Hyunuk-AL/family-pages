@@ -1461,7 +1461,7 @@ function routeBetween(a,b,obstacles,used,family,control,preferred){
    for(const prev of used){
     if(prev.family===family)continue
     if(s.vertical===prev.vertical){
-     if(Math.abs(s.at-prev.at)<laneGap)score+=overlap(s.lo,s.hi,prev.lo,prev.hi)*12
+     if(Math.abs(s.at-prev.at)<laneGap)score+=overlap(s.lo,s.hi,prev.lo,prev.hi)*500
     }else if(s.at>prev.lo&&s.at<prev.hi&&prev.at>s.lo&&prev.at<s.hi)score+=45
    }
    if(score>=bestScore)return
@@ -1515,6 +1515,72 @@ function pathData(points){
  return points.map((p,i)=>`${i?'L':'M'}${p.x} ${p.y}`).join('')
 }
 
+// Reserve horizontal lanes for whole sibling groups, not individual children.
+// The same lane can be reused only beyond the end of the previous branch.
+function childPort(child,ids,pos){
+ const end=pos.get(child.id)
+ if(child.parents.length!==2||ids.length===2)return end
+ const x=pos.get(ids[0]).x,other=pos.get(child.parents.find(id=>id!==ids[0])).x
+ const left=x<other||x===other&&ids[0]===child.parents[0]
+ return {x:end.x+(left?-20:20),y:end.y}
+}
+
+function familyLanes(people,pos,branches,pairKey){
+ const bands=new Map(),lanes=new Map()
+ const levels=[...new Set([...pos.values()].map(p=>p.y))].sort((a,b)=>a-b)
+ const next=new Map(levels.map((y,i)=>[y,levels[i+1]]))
+ for(const child of people){
+  const sources=branches.has(pairKey(child.parents))?[child.parents]:child.parents.map(id=>[id])
+  for(const ids of sources){
+   const end=childPort(child,ids,pos)
+   const key=pairKey(ids),start=branches.get(key)??pos.get(ids[0])
+   if(next.get(start.y)!==end.y||end.y-start.y<112)continue
+   if(!bands.has(start.y))bands.set(start.y,new Map())
+   const band=bands.get(start.y)
+   if(!band.has(key))band.set(key,{key,start,endY:end.y,left:start.x,right:start.x,children:[]})
+   const group=band.get(key)
+   group.left=Math.min(group.left,end.x)
+   group.right=Math.max(group.right,end.x)
+   group.children.push(end.x)
+  }
+ }
+ for(const [top,band] of bands){
+  const groups=[...band.values()].sort((a,b)=>a.left-b.left)
+  const intersects=(a,b)=>a.right+14>=b.left&&b.right+14>=a.left
+  // For two overlapping bars, the upper one may intersect the other
+  // parent's stem, and the lower one may intersect the first one's drops.
+  const contains=(g,x)=>g.left<=x&&x<=g.right
+  const cost=(a,b)=>Number(contains(a,b.start.x))*a.children.length+
+   a.children.filter(x=>contains(b,x)).length
+  const ordered=[]
+  for(const g of groups){
+   let delta=0,best=0,index=0
+   for(let i=0;i<ordered.length;i++){
+    const h=ordered[i]
+    if(!intersects(g,h))continue
+    delta+=cost(h,g)-cost(g,h)
+    if(delta<best){best=delta;index=i+1}
+   }
+   ordered.splice(index,0,g)
+  }
+  const tracks=[]
+  for(const g of ordered){
+   let slot=0
+   for(let i=0;i<tracks.length;i++){
+    if(tracks[i].some(h=>intersects(g,h)))slot=i+1
+   }
+   ;(tracks[slot]??=[]).push(g)
+  }
+  for(const [i,track] of tracks.entries())for(const g of track){
+   const step=Math.min(16,(g.endY-top-92)/Math.max(1,tracks.length-1))
+   g.y=(top+g.endY)/2+(i-(tracks.length-1)/2)*step
+   g.trackCount=tracks.length
+   lanes.set(g.key,g)
+  }
+ }
+ return lanes
+}
+
 function links(people,pos,bends={},edges=[],metrics=null){
  edges.length=0
  const lookup=new Map(people.map(p=>[p.id,p]))
@@ -1536,6 +1602,7 @@ function links(people,pos,bends={},edges=[],metrics=null){
   const {x,y}=point
   couples.push(`<path d="${pathData(points)}" fill="none" stroke="#e98ba3" stroke-width="2" stroke-linejoin="round"/><circle cx="${x}" cy="${y}" r="11" fill="#fff1f4"/><path transform="translate(${x-6},${y-5})" fill="#d64d75" d="M6 2C1 -4 -5 4 6 10C17 4 11 -4 6 2"/>`)
  }
+ const lanes=familyLanes(people,pos,branches,pairKey)
  // Nearby children of the same parents share the first horizontal lane.
  const common=new Map()
  for(const p of people){
@@ -1552,15 +1619,25 @@ function links(people,pos,bends={},edges=[],metrics=null){
   for(const parentIds of sources){
    const family=pairKey(parentIds)
    if(!colors.has(family))colors.set(family,relationColors[colors.size%relationColors.length])
-   const a=branches.get(family)??pos.get(parentIds[0]),b=pos.get(p.id)
+   const a=branches.get(family)??pos.get(parentIds[0])
+   // Two separate parents must not enter the child over the same last segment.
+   const b=childPort(p,parentIds,pos)
    const key=JSON.stringify([p.id,...parentIds])
    const dy=b.y-a.y,sameLane=common.get(JSON.stringify([family,Math.sign(dy)]))
    const centre={x:(a.x+b.x)/2,y:Math.abs(dy)>=85&&sameLane?a.y+Math.sign(dy)*sameLane/2:(a.y+b.y)/2}
+   const lane=lanes.get(family)
+   if(lane?.endY===b.y)centre.y=lane.y
    const bend=bends[key]
    const requested=bend?{x:centre.x+bend.x,y:centre.y+bend.y}:null
    const obstacles=boxes.filter(o=>o.id!==p.id&&(shared||!parentIds.includes(o.id)))
    let points
-   if(!requested&&Math.abs(dy)>=85&&sameLane){
+   if(!requested&&lane?.endY===b.y){
+    const candidate=compact([a,{x:a.x,y:lane.y},{x:b.x,y:lane.y},b])
+    const blocked=segments(candidate).some(s=>obstacles.some(o=>crossesCard(s,o))||
+      used.some(prev=>prev.family!==family&&prev.vertical===s.vertical&&
+       Math.abs(prev.at-s.at)<laneGap&&overlap(s.lo,s.hi,prev.lo,prev.hi)>0))
+    points=blocked?routeBetween(a,b,obstacles,used,family,null,centre):candidate
+   }else if(!requested&&Math.abs(dy)>=85&&sameLane){
     // A sibling's lane competes with the other orthogonal paths.
     points=routeBetween(a,b,obstacles,used,family,null,centre)
    }else points=routeBetween(a,b,obstacles,used,family,requested)
@@ -1573,6 +1650,7 @@ function links(people,pos,bends={},edges=[],metrics=null){
   }
  }
  if(metrics){
+  metrics.bands=new Map([...lanes.values()].map(g=>[g.start.y,g.trackCount]))
   metrics.crossings=0;metrics.overlap=0;metrics.length=0;metrics.turns=0
   for(const {runs} of [...routes,...marriages])metrics.turns+=Math.max(0,runs.length-1)
   for(let i=0;i<used.length;i++){
@@ -1613,7 +1691,7 @@ function links(people,pos,bends={},edges=[],metrics=null){
 function layoutCost(people,pos){
  const m={}
  links(people,pos,{},[],m)
- return m.crossings*12000+m.overlap*100+m.turns*42+m.length+frame(pos).width*.65
+ return m.overlap*1000000+m.crossings*100000+m.turns*60+m.length+frame(pos).width*.08
 }
 
 function optimizeComponent(people,anchor){
@@ -1622,7 +1700,7 @@ function optimizeComponent(people,anchor){
   const centre=pos.get(anchor)
   if(!centre)return score
   const {left,width}=frame(pos)
-  score+=Math.abs(left+width/2-centre.x)*1.5
+  score+=Math.abs(left+width/2-centre.x)*.35
   // Prefer short connections from the selected card to its immediate family.
   for(const p of people){
    if(p.parents.includes(anchor)||p.id===anchor&&p.parents.length){
@@ -1664,7 +1742,7 @@ function optimizeComponent(people,anchor){
  let best=initial,cost=scoreAt(best),pos=new Map(initial)
  const centre=xs=>(Math.min(...xs)+Math.max(...xs))/2
  const x=id=>pos.get(id).x
- function align(y,up,reorder){
+ function align(y,up,reorder,spread=0){
   const row=rows.get(y)
   for(const g of row){
    const origin=centre(g.pair.map(q=>x(q.id)))
@@ -1689,7 +1767,8 @@ function optimizeComponent(people,anchor){
   for(const g of row){
    if(prev){
     const close=shared(g.parents,prev.parents)||shared(g.kids,prev.kids)
-    offset+=prev.half+g.half+(close?44:136)
+    const gap=close?44:136+spread
+    offset+=prev.half+g.half+gap
    }
    prev=g;g.offset=offset
    pools.push({blocks:[g],mean:g.target-offset})
@@ -1728,7 +1807,62 @@ function optimizeComponent(people,anchor){
    for(const q of g.pair)pos.set(q.id,{x:x(q.id)+dx,y})
   }
  }
- return scoreAt(pos)<cost?pos:best
+ const last=scoreAt(pos)
+ if(last<cost){best=pos;cost=last}
+ // Widen the upper ranks from the final leaf order. A large descendant group
+ // needs space for its whole fan of lines, not just its parents' two cards.
+ const parentRows=[...levels].reverse().slice(1)
+ // In the presence of several marriages a block's average parent position
+ // can put unrelated cousins between siblings. Try a branch-first sweep.
+ for(const side of [1,-1]){
+  pos=new Map(best)
+  for(const y of levels.slice(1)){
+   const row=rows.get(y)
+   const rank=g=>{
+    const anchors=g.pair.flatMap(p=>p.parents.map(x))
+    return anchors.length?(side===1?Math.min(...anchors):Math.max(...anchors)):x(g.pair[0].id)
+   }
+   const pending=new Set([...row].sort((a,b)=>side*(rank(a)-rank(b))))
+   for(let i=0;i<row.length;i++){
+    const next=[...pending].find(g=>side===1?![...g.before].some(prev=>pending.has(prev)):
+     ![...pending].some(prev=>prev.before.has(g)))??pending.values().next().value
+    pending.delete(next);row[side===1?i:row.length-1-i]=next
+   }
+   align(y,false,false,64)
+  }
+  for(const y of parentRows)align(y,true,false,96)
+  const score=scoreAt(pos)
+  if(score<cost){best=pos;cost=score}
+ }
+ const original=best
+ for(const gap of [48,96,240,420,640]){
+  pos=new Map(original)
+  for(const y of parentRows){
+   const families=rows.get(y).filter(g=>g.kids.size)
+   if(gap===48&&y!==levels[0])continue
+   if(families.length<2&&gap!==240)continue
+   const row=rows.get(y).sort((a,b)=>x(a.pair[0].id)-x(b.pair[0].id))
+   align(y,true,false,gap)
+   for(let i=1;i<row.length;i++){
+    const a=row[i-1],b=row[i]
+    if(!a.kids.size||!b.kids.size||shared(a.kids,b.kids))continue
+    const ax=centre(a.pair.map(p=>x(p.id))),bx=centre(b.pair.map(p=>x(p.id)))
+    const leftKids=[...a.kids].map(x),rightKids=[...b.kids].map(x)
+    const boundary=Math.min(...rightKids)-gap/2
+    const next=Math.max(...leftKids)+gap/2
+    // Keep each trunk clear of the neighbouring group's outermost children.
+    const low=i>1?Math.max(...row[i-2].pair.map(p=>x(p.id)))+a.half+125:-Infinity
+    const high=i+1<row.length?Math.min(...row[i+1].pair.map(p=>x(p.id)))-b.half-125:Infinity
+    const moveLeft=Math.min(0,Math.max(low,boundary)-ax)
+    const moveRight=Math.max(0,Math.min(high,next)-bx)
+    for(const p of a.pair)pos.set(p.id,{x:x(p.id)+moveLeft,y})
+    for(const p of b.pair)pos.set(p.id,{x:x(p.id)+moveRight,y})
+   }
+  }
+  const score=scoreAt(pos)
+  if(score<cost){best=pos;cost=score}
+ }
+ return best
 }
 
 function optimizedLayout(people,anchor=null){
@@ -1769,6 +1903,16 @@ function optimizedLayout(people,anchor=null){
    put(group,right);right+=group.width
   }
  }
+ // Expand whole generations together so disconnected branches stay aligned.
+ const metrics={}
+ links(people,result,{},[],metrics)
+ let extra=0
+ const shifts=new Map()
+ for(const y of [...new Set([...result.values()].map(p=>p.y))].sort((a,b)=>a-b)){
+  shifts.set(y,extra)
+  extra+=Math.max(0,16*((metrics.bands.get(y)??1)-1)-24)
+ }
+ for(const point of result.values())point.y+=shifts.get(point.y)
  return result
 }
 
