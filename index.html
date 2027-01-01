@@ -2326,25 +2326,25 @@ function draw(people,focus,rel,view){
  if(initial&&height*z>h)y=h/2-pos.get(focus).y*z
  paint()
  }
- function zoom(by,cx=c.clientWidth/2,cy=c.clientHeight/2){
-  const next=Math.min(2.5,Math.max(.03,z*by))
+ function zoom(points,cx=c.clientWidth/2,cy=c.clientHeight/2){
+  const next=Math.min(2.5,Math.max(.03,z+points/100))
   x=cx+(x-cx)*next/z
   y=cy+(y-cy)*next/z
   z=next
   paint()
  }
- function zoomAt(e,by){
+ function zoomAt(e,points){
   const rect=c.getBoundingClientRect()
-  zoom(by,e.clientX-rect.left,e.clientY-rect.top)
+  zoom(points,e.clientX-rect.left,e.clientY-rect.top)
  }
  // Carry fractional movement across events, independent of the event rate.
  let pinch=null,remainder=0,lastWheel=-Infinity
  function stepZoom(e,delta){
   remainder+=delta
-  const steps=Math.trunc((remainder+Math.sign(remainder)*1e-8)/2)
+  const steps=Math.trunc(remainder+Math.sign(remainder)*1e-8)
   if(!steps)return
-  remainder-=steps*2
-  zoomAt(e,1+steps*.02/z)
+  remainder-=steps
+  zoomAt(e,steps)
   if(z===.03||z===2.5)remainder=0
  }
  c.addEventListener('wheel',e=>{
@@ -2381,7 +2381,7 @@ function draw(people,focus,rel,view){
   e.preventDefault()
   pinch=null
  },{passive:false})
- on('fit',()=>fit());on('plus',()=>zoom(1.15));on('minus',()=>zoom(1/1.15))
+ on('fit',()=>fit());on('plus',()=>zoom(10));on('minus',()=>zoom(-10))
  const arrangeTitle=t('선택한 인물을 중심으로 가족과 연결선 정렬','選択した人物を中心に家族と接続線を整列')
  $('add').insertAdjacentHTML('beforebegin',btn('arrange',arrangeTitle,icon('arrange')+t('정렬','整列')))
  $('undoArrange').hidden=!beforeArrange
