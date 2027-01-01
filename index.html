@@ -2300,7 +2300,12 @@ function draw(people,focus,rel,view){
  <div class="tools">${btn('undoArrange',t('정렬 전으로 되돌리기','整列前に戻す'),icon('undo',16)+t('되돌리기','元に戻す'),'plain')}${btn('minus',t('축소','縮小'),icon('minus'),'plain')}<span id="zoom"></span>${btn('plus',t('확대','拡大'),icon('plus'),'plain')}<i></i>${btn('fit',t('화면에 맞추기','全体表示'),icon('fit'),'plain')}</div>`
  const c=$('canvas'),tree=$('tree')
  let z,x,y,drag
- function paint(){tree.style.transform=`translate(${x}px,${y}px) scale(${z})`;$('zoom').textContent=Math.round(z*100)+'%'}
+ const zoomLabel=$('zoom')
+ function paint(){
+  tree.style.transform=`translate(${x}px,${y}px) scale(${z})`
+  const percent=Math.round(z*100)+'%'
+  if(zoomLabel.textContent!==percent)zoomLabel.textContent=percent
+ }
  fit=(printing=false,initial=false,centerId=initial?anchor:null)=>{
  const bounds=new Map(pos)
  for(const edge of edges)if(edge.control)for(const point of edge.control)bounds.set(point,point)
@@ -2335,7 +2340,7 @@ function draw(people,focus,rel,view){
  let pinch=null
  c.addEventListener('wheel',e=>{
   e.preventDefault()
-  if(drag||pinch!==null)return
+  if(drag||touchView||pinch!==null)return
   hideTip()
   const unit=e.deltaMode===1?16:e.deltaMode===2?c.clientHeight:1
   // Chromium and Firefox expose trackpad pinch as Ctrl+wheel.
@@ -2347,13 +2352,13 @@ function draw(people,focus,rel,view){
  // Safari supplies a cumulative scale for each pinch.
  c.addEventListener('gesturestart',e=>{
   e.preventDefault()
-  if(drag)return
+  if(drag||touches.size)return
   hideTip()
   pinch=z
  },{passive:false})
  c.addEventListener('gesturechange',e=>{
   e.preventDefault()
-  if(pinch!==null&&!drag&&e.scale>0)zoomAt(e,pinch*e.scale/z)
+  if(pinch!==null&&!touches.size&&!drag&&e.scale>0)zoomAt(e,pinch*e.scale/z)
  },{passive:false})
  c.addEventListener('gestureend',e=>{
   e.preventDefault()
@@ -2515,7 +2520,46 @@ function draw(people,focus,rel,view){
   guides.innerHTML=(delta.gx==null?'':`<b style="left:${x+delta.gx*z}px"></b>`)+(delta.gy==null?'':`<em style="top:${y+delta.gy*z}px"></em>`)
   redraw()
  }
+ // Use one fixed world point for both pinch and two-finger translation.
+ const touches=new Map()
+ let touchView=null,frameId=0
+ function touchPair(){
+  const [a,b]=touches.values()
+  return {cx:(a.clientX+b.clientX)/2,cy:(a.clientY+b.clientY)/2,
+   distance:Math.max(1,Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY))}
+ }
+ function startTouchView(){
+  if(drag){
+   const prior=drag.prior
+   finish({pointerId:drag.pointer,type:'pointercancel'})
+   select(prior)
+  }
+  pinch=null
+  const {left,top}=c.getBoundingClientRect()
+  const {cx,cy,distance}=touchPair()
+  touchView={left,top,distance,z,wx:(cx-left-x)/z,wy:(cy-top-y)/z}
+  tree.style.willChange='transform'
+  for(const id of touches.keys())c.setPointerCapture(id)
+ }
+ function moveTouchView(){
+  const {cx,cy,distance}=touchPair(),v=touchView
+  z=Math.min(2.5,Math.max(.03,v.z*distance/v.distance))
+  x=cx-v.left-v.wx*z
+  y=cy-v.top-v.wy*z
+  if(!frameId)frameId=requestAnimationFrame(()=>{
+   frameId=0
+   if(c.isConnected)paint()
+  })
+ }
  c.onpointerdown=e=>{
+  if(e.pointerType==='touch'){
+   touches.set(e.pointerId,e)
+   if(touches.size>=2){
+    e.preventDefault()
+    startTouchView()
+    return
+   }
+  }
   if(!e.isPrimary||![0,1].includes(e.button)||drag)return
   hideTip()
   const pan=spaceHeld||e.button===1
@@ -2541,6 +2585,13 @@ function draw(people,focus,rel,view){
   select(next)
  }
  c.onpointermove=e=>{
+  if(touches.has(e.pointerId)){
+   touches.set(e.pointerId,e)
+   if(touchView){
+    moveTouchView()
+    return
+   }
+  }
   if(!drag||e.pointerId!==drag.pointer)return
   const dx=e.clientX-drag.a,dy=e.clientY-drag.b
   if(!drag.moving){
@@ -2585,7 +2636,26 @@ function draw(people,focus,rel,view){
   }
   drag=null
  }
- c.onpointerup=c.onpointercancel=c.onlostpointercapture=finish
+ c.onpointerup=c.onpointercancel=e=>{
+  touches.delete(e.pointerId)
+  if(touchView){
+   if(touches.size>=2)startTouchView()
+   else{
+    touchView=null
+    cancelAnimationFrame(frameId)
+    frameId=0
+    paint()
+    tree.style.willChange=''
+   }
+   return
+  }
+  finish(e)
+ }
+ c.onlostpointercapture=e=>{
+  // A card also loses implicit capture when the board takes over a drag.
+  if(e.target===c&&touches.has(e.pointerId))c.onpointercancel(e)
+  else if(!touches.has(e.pointerId))finish(e)
+ }
  document.onkeydown=e=>{
   if(!c.isConnected||e.key!=='Escape'||document.querySelector('dialog[open]'))return
   if(drag)finish({pointerId:drag.pointer,type:'pointercancel'})
