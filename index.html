@@ -2286,7 +2286,7 @@ function draw(people,focus,rel,view){
  const modeTitle=t('배우자와 자손 함께 이동 (Shift)','配偶者と子孫も移動 (Shift)')
  $('toolbar').querySelector('.tabs').insertAdjacentHTML('beforebegin',btn('groupMode',modeTitle,icon('group')+'<span>'+t('가족 함께 이동','家族ごと移動')+'</span>','plain'))
  const group=$('groupMode')
- const areaTitle=t('영역 선택','範囲選択'),panTitle=t('화면 이동 (Space)','画面移動 (Space)')
+ const areaTitle=t('영역 선택','範囲選択'),panTitle=t('화면 이동 (Space 또는 두 손가락) · 핀치로 확대/축소','画面移動 (Space または2本指) · ピンチで拡大・縮小')
  group.insertAdjacentHTML('beforebegin',`<div class="tabs modes">${btn('areaMode',areaTitle,icon('area')+'<span>'+areaTitle+'</span>')}${btn('panMode',panTitle,icon('pan'))}</div>`)
  group.setAttribute('aria-pressed',groupMode)
  group.onclick=()=>{groupMode=!groupMode;group.setAttribute('aria-pressed',groupMode)}
@@ -2321,7 +2321,44 @@ function draw(people,focus,rel,view){
  if(initial&&height*z>h)y=h/2-pos.get(focus).y*z
  paint()
  }
- function zoom(by){const scale=Math.min(2.5,Math.max(.03,z*by))/z;x=c.clientWidth/2+(x-c.clientWidth/2)*scale;y=c.clientHeight/2+(y-c.clientHeight/2)*scale;z*=scale;paint()}
+ function zoom(by,cx=c.clientWidth/2,cy=c.clientHeight/2){
+  const next=Math.min(2.5,Math.max(.03,z*by))
+  x=cx+(x-cx)*next/z
+  y=cy+(y-cy)*next/z
+  z=next
+  paint()
+ }
+ function zoomAt(e,by){
+  const rect=c.getBoundingClientRect()
+  zoom(by,e.clientX-rect.left,e.clientY-rect.top)
+ }
+ let pinch=null
+ c.addEventListener('wheel',e=>{
+  e.preventDefault()
+  if(drag||pinch!==null)return
+  hideTip()
+  const unit=e.deltaMode===1?16:e.deltaMode===2?c.clientHeight:1
+  // Chromium and Firefox expose trackpad pinch as Ctrl+wheel.
+  if(e.ctrlKey)return zoomAt(e,Math.exp(-e.deltaY*unit*.01))
+  x-=e.deltaX*unit
+  y-=e.deltaY*unit
+  paint()
+ },{passive:false})
+ // Safari supplies a cumulative scale for each pinch.
+ c.addEventListener('gesturestart',e=>{
+  e.preventDefault()
+  if(drag)return
+  hideTip()
+  pinch=z
+ },{passive:false})
+ c.addEventListener('gesturechange',e=>{
+  e.preventDefault()
+  if(pinch!==null&&!drag&&e.scale>0)zoomAt(e,pinch*e.scale/z)
+ },{passive:false})
+ c.addEventListener('gestureend',e=>{
+  e.preventDefault()
+  pinch=null
+ },{passive:false})
  on('fit',()=>fit());on('plus',()=>zoom(1.15));on('minus',()=>zoom(1/1.15))
  const arrangeTitle=t('선택한 인물을 중심으로 가족과 연결선 정렬','選択した人物を中心に家族と接続線を整列')
  $('add').insertAdjacentHTML('beforebegin',btn('arrange',arrangeTitle,icon('arrange')+t('정렬','整列')))
